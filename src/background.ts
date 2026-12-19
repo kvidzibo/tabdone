@@ -28,10 +28,19 @@ async function allowed(rule: Rule) { return chrome.permissions.contains({ origin
 async function inject(tabId: number) {
   await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
 }
+// Sweeps share a serial queue with tab events. Skip a stalled page and retry
+// on the next sweep rather than waiting on its renderer indefinitely.
+async function sweepCheck<T>(response: Promise<T>, onTimeout: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>(resolve => { timer = setTimeout(() => resolve(onTimeout), 1500); });
+  try { return await Promise.race([response, timeout]); }
+  finally { clearTimeout(timer); }
+}
 async function inspect(tabId: number, rule: Rule, url: string, documentId?: string, preview = false) {
   try {
-    return await chrome.tabs.sendMessage(tabId, { type: 'inspect', rule, expectedUrl: url, preview },
-      documentId ? { documentId } : { frameId: 0 }) as { url: string; dirty: boolean; matches: boolean; count: number; error?: string };
+    const response = chrome.tabs.sendMessage(tabId, { type: 'inspect', rule, expectedUrl: url, preview },
+      documentId ? { documentId } : { frameId: 0 }) as Promise<{ url: string; dirty: boolean; matches: boolean; count: number; error?: string }>;
+    return await (preview ? response : sweepCheck(response, undefined));
   } catch { return undefined; }
 }
 
@@ -109,8 +118,10 @@ async function closePending(state: Session, config: Settings) {
 }
 // Edits are detectable only where TabDone's page script already runs.
 async function edited(tabId: number, url: string) {
-  try { return (await chrome.tabs.sendMessage(tabId, { type: 'inspect', expectedUrl: url }, { frameId: 0 }))?.dirty === true; }
-  catch { return false; }
+  try {
+    const response = chrome.tabs.sendMessage(tabId, { type: 'inspect', expectedUrl: url }, { frameId: 0 });
+    return (await sweepCheck(response, { dirty: true }))?.dirty === true;
+  } catch { return false; }
 }
 // Among tabs showing exactly the same URL, keep a selected/pinned/picking copy,
 // otherwise the most recently used one; close the rest unless edited.

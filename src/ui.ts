@@ -55,7 +55,7 @@ async function renderPopup() {
   $('page-status').textContent = !config.enabled ? 'Paused — nothing will close' : !rules.length ? statusWithoutCompletion : !granted ? 'Site access needed — edit the rule' : ready ? '● Done — closes after you switch tabs and leave the browser' : 'Watching for completion';
   const rule = rules[0], base = rule ? groupUrl(sourceUrl, rule.baseDepth) : null;
   const count = base && rule.closeRelated ? status.tabs.filter((t: chrome.tabs.Tab) => t.url && inGroup(t.url, base)).length : rule ? 1 : 0;
-  $('count').textContent = count ? `${count} matching tab${count === 1 ? '' : 's'} · pinned tabs stay open` : inactive ? 'The timer starts when you switch tabs. Pinned tabs stay open.' : 'Choose an element that means this page is done.';
+  $('count').textContent = count ? `${count} matching tab${count === 1 ? '' : 's'} · pinned tabs stay open` : inactive ? 'Switch tabs to start the timer. Expired tabs close only while you’re in another app. Pinned tabs stay open.' : 'Choose an element that means this page is done.';
   $('popup-rules').replaceChildren(...matching.map(r => card(r, () => { void openEditor(sourceId, r.id); })));
   try { pageUrl(sourceUrl); input('new-rule').disabled = false; } catch { input('new-rule').disabled = true; }
 }
