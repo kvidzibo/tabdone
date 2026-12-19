@@ -289,8 +289,17 @@ try {
     await until(async () => (await editor2.locator('#saved').innerText()) === 'Rule saved.', 'save inactivity rule');
   };
   await saveInactive();
+  // The watcher runs on this site, but no completion rule matches this path.
+  // Hold a subresource open so typing happens while the tab is still loading.
+  let finishImage;
+  const imageReady = new Promise(resolve => { finishImage = resolve; });
+  await draft.route('**/slow.png', async route => { await imageReady; await route.fulfill({ body: '' }); });
+  await draft.goto(origin + '/idle/draft-initial', { waitUntil: 'domcontentloaded' });
+  await until(() => inspectTab(draftId), 'watcher on loading page');
   await draft.locator('textarea').fill('Keep this draft');
-  await until(async () => (await state()).edited?.[draftId], 'edit reported before discard');
+  await until(async () => (await state()).edited?.[draftId], 'edit reported during loading');
+  finishImage();
+  await draft.waitForLoadState();
   await activate(active);
   await awayFor();
   assert.ok(!old.isClosed(), 'nothing expires early');

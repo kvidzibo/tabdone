@@ -320,6 +320,8 @@ function start(): void {
   });
   observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
   setInterval(() => { if (picking) moveHighlight(); report(); }, 1000);
-  window.addEventListener("pageshow", () => report());
+  // History restores can reuse a dirty document after the worker cleared its
+  // tab flag on navigation. Resend even if the document's report is unchanged.
+  window.addEventListener("pageshow", () => report(dirty));
   report(true);
 }
