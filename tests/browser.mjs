@@ -273,6 +273,7 @@ try {
   assert.equal(keepA.isClosed(), false, 'excluded duplicates stay open'); assert.equal(keepB.isClosed(), false);
   console.log('Duplicate sweep, protections, keep-duplicates rule, and setting passed');
   // Use the real alarm and tab events, advancing only the worker's inactivity clock.
+  const stalled = await open('/idle/stalled');
   const old = await open('/idle/old'), revisited = await open('/idle/revisited'), outside = await open('/outside');
   const memorySaver = await open('/idle/discarded'), draft = await open('/idle/draft');
   const memoryId = await tabId(memorySaver), draftId = await tabId(draft);
@@ -343,8 +344,23 @@ try {
   await activate(active);
   await until(async () => (await state()).inactiveSince[revisitId], 'deselection restarts the timer');
   assert.ok(!old.isClosed(), 'an expired tab stays open while browsing');
-  await leave(); await until(async () => old.isClosed() && !await exists(unloaded), 'expired loaded and discarded tabs close');
+  // An unresponsive watcher must not block inspection of later tabs in the sweep.
+  const stalledId = await tabId(stalled);
+  await until(() => inspectTab(stalledId), 'watcher on stalled tab');
+  const debuggerSession = await context.newCDPSession(stalled);
+  await debuggerSession.send('Debugger.enable');
+  await debuggerSession.send('Debugger.pause');
+  try {
+    // A rule test uses the same worker queue as the alarm.
+    const preview = editor2.evaluate(({ tabId, rule }) => chrome.runtime.sendMessage({ type: 'test', tabId, rule }), { tabId: stalledId, rule: { ...rule, pattern: origin + '/idle/**' } });
+    await leave(); await until(async () => old.isClosed() && !await exists(unloaded), 'expired loaded and discarded tabs close despite stalled watcher');
+    assert.ok((await preview).error, 'testing the stalled page fails without blocking the sweep');
+    assert.ok(await exists(stalledId), 'keep the unresponsive tab open');
+  } finally {
+    await debuggerSession.detach();
+  }
   await back();
+  await leave(); await until(() => stalled.isClosed(), 'retry responsive tab on the next sweep'); await back();
   assert.ok(await exists(unloadedDraft), 'discarded tab with detected edits stays open');
   assert.ok(!active.isClosed() && !revisited.isClosed() && !outside.isClosed());
 

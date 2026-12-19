@@ -25,13 +25,23 @@ async function session(): Promise<Session> {
 async function save(state: Session) { await chrome.storage.session.set({ state }); }
 async function getTab(id: number) { try { return await chrome.tabs.get(id); } catch { return undefined; } }
 async function allowed(rule: Rule) { return chrome.permissions.contains({ origins: [hostPermission(rule.pattern)] }); }
+// Sweeps, tab events and rule tests share a serial queue. Don't let a stalled
+// renderer block other tabs; sweeps can retry the skipped page next time.
+async function waitForPage<T>(response: Promise<T>, onTimeout: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>(resolve => { timer = setTimeout(() => resolve(onTimeout), 1500); });
+  try { return await Promise.race([response, timeout]); }
+  finally { clearTimeout(timer); }
+}
 async function inject(tabId: number) {
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+  const injection = chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+  if (!await waitForPage(injection, undefined)) throw new Error('The page did not respond. Try again.');
 }
 async function inspect(tabId: number, rule: Rule, url: string, documentId?: string, preview = false) {
   try {
-    return await chrome.tabs.sendMessage(tabId, { type: 'inspect', rule, expectedUrl: url, preview },
-      documentId ? { documentId } : { frameId: 0 }) as { url: string; dirty: boolean; matches: boolean; count: number; error?: string };
+    const response = chrome.tabs.sendMessage(tabId, { type: 'inspect', rule, expectedUrl: url, preview },
+      documentId ? { documentId } : { frameId: 0 }) as Promise<{ url: string; dirty: boolean; matches: boolean; count: number; error?: string }>;
+    return await waitForPage(response, undefined);
   } catch { return undefined; }
 }
 
@@ -109,8 +119,10 @@ async function closePending(state: Session, config: Settings) {
 }
 // Edits are detectable only where TabDone's page script already runs.
 async function edited(tabId: number, url: string) {
-  try { return (await chrome.tabs.sendMessage(tabId, { type: 'inspect', expectedUrl: url }, { frameId: 0 }))?.dirty === true; }
-  catch { return false; }
+  try {
+    const response = chrome.tabs.sendMessage(tabId, { type: 'inspect', expectedUrl: url }, { frameId: 0 });
+    return (await waitForPage(response, { dirty: true }))?.dirty === true;
+  } catch { return false; }
 }
 // Among tabs showing exactly the same URL, keep a selected/pinned/picking copy,
 // otherwise the most recently used one; close the rest unless edited.
