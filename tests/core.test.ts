@@ -27,7 +27,7 @@ test('rule types: legacy rules close; keep-duplicates rules need only a name and
   assert.throws(() => validateRule({ ...legacy, type: 'other' }));
 });
 
-test('inactivity requires explicit scope and a positive duration; only HTTP(S) matches', () => {
+test('inactivity requires explicit scope and a positive duration', () => {
   const input = { id: 'i', type: 'inactive', name: 'Old tabs', pattern: '', allSites: true, amount: 2, unit: 'hours', enabled: true };
   for (const amount of [0, -1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER, '3', undefined])
     assert.throws(() => validateRule({ ...input, amount }));
@@ -40,7 +40,14 @@ test('inactivity requires explicit scope and a positive duration; only HTTP(S) m
   assert.ok(!matchesRule(scoped, 'https://example.com/other'));
   const global = validateRule(input);
   for (const url of ['http://example.org/', 'https://example.com/other']) assert.ok(matchesRule(global, url));
-  for (const url of ['chrome://settings/', 'about:blank', 'file:///notes', 'https://user:pass@example.com', 'bad']) assert.ok(!matchesRule(global, url));
+  for (const url of ['file:///notes', 'file:///C:/My%20Files/page.html#section', 'chrome://newtab/']) {
+    assert.ok(matchesRule(global, url));
+    assert.ok(!matchesRule(scoped, url));
+    assert.throws(() => hostPermission(url));
+  }
+  for (const url of ['chrome://settings/', 'chrome://newtab/other', 'chrome://newtab/?q=test', 'chrome-extension://abc/newtab.html',
+    'about:blank', 'file://server/share', 'file:////server/share', 'https://user:pass@example.com', 'bad'])
+    assert.ok(!matchesRule(global, url), url);
   for (const [unit, ms] of [['minutes', 60_000], ['hours', 3_600_000], ['days', 86_400_000]] as const) {
     const rule = validateRule({ ...input, unit });
     assert.ok(rule.type === 'inactive');
