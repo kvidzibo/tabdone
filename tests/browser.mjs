@@ -273,6 +273,8 @@ try {
   console.log('Duplicate sweep, protections, keep-duplicates rule, and setting passed');
   // Use the real alarm and tab events, advancing only the worker's inactivity clock.
   const old = await open('/idle/old'), revisited = await open('/idle/revisited'), outside = await open('/outside');
+  const memorySaver = await open('/idle/discarded'), draft = await open('/idle/draft');
+  const memoryId = await tabId(memorySaver), draftId = await tabId(draft);
   const active = await open('/idle/active');
   const revisitId = await tabId(revisited);
   await editor2.bringToFront();
@@ -287,17 +289,25 @@ try {
     await until(async () => (await editor2.locator('#saved').innerText()) === 'Rule saved.', 'save inactivity rule');
   };
   await saveInactive();
+  await draft.locator('textarea').fill('Keep this draft');
+  await until(async () => (await state()).edited?.[draftId], 'edit reported before discard');
   await activate(active);
   await awayFor();
   assert.ok(!old.isClosed(), 'nothing expires early');
   const advance = () => worker.evaluate(() => { const now = Date.now; Date.now = () => now() + 61_000; });
+  const started = (await state()).inactiveSince[memoryId];
   await advance();
+  const discard = id => worker.evaluate(async id => (await chrome.tabs.discard(id)).id, id);
+  const unloaded = await discard(memoryId), unloadedDraft = await discard(draftId);
+  await until(async () => (await state()).inactiveSince[unloaded] === started, 'discard preserves timer');
   await activate(revisited);
   await until(async () => !(revisitId in (await state()).inactiveSince), 'reselection clears the timer');
   await activate(active);
   await until(async () => (await state()).inactiveSince[revisitId], 'deselection restarts the timer');
   assert.ok(!old.isClosed(), 'an expired tab stays open while browsing');
-  await leave(); await until(() => old.isClosed(), 'expired matching tab closes'); await back();
+  await leave(); await until(async () => old.isClosed() && !await exists(unloaded), 'expired loaded and discarded tabs close');
+  await back();
+  assert.ok(await exists(unloadedDraft), 'discarded tab with detected edits stays open');
   assert.ok(!active.isClosed() && !revisited.isClosed() && !outside.isClosed());
 
   await editor2.bringToFront();
@@ -315,6 +325,7 @@ try {
   await leave(); await until(() => outside.isClosed() && revisited.isClosed(), 'all websites closes expired tabs outside the pattern');
   await back();
   assert.ok(!pinned.isClosed() && !active.isClosed() && !dirty.isClosed() && !editor2.isClosed());
+  assert.ok(await exists(unloadedDraft), 'edited tab still protected after changing scope');
   console.log('Inactivity scope, timer reset, global rule, and protections passed');
   console.log(`Screenshots: ${shots}`);
 } finally {

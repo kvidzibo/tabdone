@@ -32,7 +32,8 @@ URLs you choose contain sensitive information.
 
 Saved settings and rules use Chrome's local extension storage, not Chrome Sync.
 They remain until you change/delete them or uninstall the extension. Temporary
-tab observations, inactivity timers, queued closures, picker results and editor drafts use session
+tab observations, inactivity timers, detected edit flags, queued closures,
+picker results and editor drafts use session
 storage, which is cleared when the browser session ends. Matching and edit flags
 also use memory in the page's extension script; reloading a page resets its edit flag.
 

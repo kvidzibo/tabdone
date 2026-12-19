@@ -75,7 +75,8 @@ sites where TabDone's page script is running; pin tabs with unsaved work.
 
 Timers survive service-worker suspension. They start fresh on browser restart,
 rule changes, pause/resume or removal of a site permission. Existing background
-tabs get the full duration when you enable the rule.
+tabs get the full duration when you enable the rule. Tabs unloaded by Chrome's
+Memory Saver keep their timers and protection for previously detected edits.
 
 ## Duplicate tabs
 

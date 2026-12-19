@@ -2,8 +2,11 @@ import { defaults, groupUrl, hostPermission, inactiveDue, inGroup, matchesPatter
 
 type Observation = { url: string; ruleIds: string[]; armedRuleIds: string[]; documentId: string };
 type Pending = { url: string; ruleId: string; sourceId: number; base: string };
-type Session = { inactiveSince?: Record<number, number>; observations: Record<string, Observation>; pending: Record<string, Pending>; picking: Record<string, boolean>; picked?: { tabId: number; url: string; selector: string; text: string } };
-const emptySession = (): Session => ({ observations: {}, pending: {}, picking: {} });
+type Session = {
+  inactiveSince?: Record<number, number>;
+  edited?: Record<number, boolean>;
+  observations: Record<string, Observation>; pending: Record<string, Pending>; picking: Record<string, boolean>; picked?: { tabId: number; url: string; selector: string; text: string } };
+const emptySession = (edited?: Session['edited']): Session => ({ observations: {}, pending: {}, picking: {}, edited });
 let queue: Promise<unknown> = Promise.resolve();
 function serial<T>(work: () => Promise<T>): Promise<T> {
   const next = queue.then(work, work);
@@ -148,8 +151,9 @@ async function closeInactive(state: Session, config: Settings) {
   const since = state.inactiveSince ??= {};
   trackInactivity(since, tabs, Date.now());
   function eligible(tab: chrome.tabs.Tab, id: number, url: string) {
-    return !tab.active && !tab.pinned && !state.picking[id] && tab.url === url &&
-      !tab.pendingUrl && tab.status === 'complete' && (tab.lastAccessed ?? 0) <= since[id];
+    const stable = tab.status === 'complete' || (tab.discarded && tab.status === 'unloaded');
+    return stable && !tab.active && !tab.pinned && !state.picking[id] && !state.edited?.[id] &&
+      tab.url === url && !tab.pendingUrl && (tab.lastAccessed ?? 0) <= since[id];
   }
   for (const tab of tabs) {
     const { id, url } = tab;
@@ -231,6 +235,8 @@ async function message(msg: any, sender: chrome.runtime.MessageSender) {
     const tab = await getTab(id);
     if (!tab || tab.url !== msg.url || tab.pendingUrl || tab.status === 'loading') return { ok: false };
     if (msg.type === 'observe') {
+      // A discarded tab no longer has a live script to answer edit checks.
+      if (msg.dirty) (state.edited ??= {})[id] = true;
       const config = await settings();
       const ids: string[] = [];
       if (config.enabled && !msg.dirty && !state.picking[id] && Array.isArray(msg.readyRuleIds)) {
@@ -274,7 +280,7 @@ async function message(msg: any, sender: chrome.runtime.MessageSender) {
     for (const id of Object.keys(state.picking)) {
       try { await chrome.tabs.sendMessage(Number(id), { type: 'endPick' }, { frameId: 0 }); } catch { /* Closed tab. */ }
     }
-    await save(emptySession()); await syncScripts(); await refresh();
+    await save(emptySession(state.edited)); await syncScripts(); await refresh();
     return { ok: true };
   }
   if (msg.type === 'setCloseDuplicates') {
@@ -338,6 +344,7 @@ chrome.tabs.onUpdated.addListener((id, change) => {
   void serial(async () => {
     if (change.url || change.status === 'loading') {
       const state = await session(); delete state.observations[id]; delete state.pending[id]; delete state.picking[id];
+      if (change.status === 'loading') delete state.edited?.[id];
       for (const [key, p] of Object.entries(state.pending)) if (p.sourceId === id) delete state.pending[key];
       await save(state);
     }
@@ -358,9 +365,27 @@ chrome.tabs.onUpdated.addListener((id, change) => {
     if (change.status === 'complete' || change.url || change.pinned !== undefined) await refresh();
   });
 });
+// Memory Saver may replace the tab ID without selecting or reloading the page.
+chrome.tabs.onReplaced.addListener((added, removed) => {
+  void serial(async () => {
+    const state = await session();
+    const tab = await getTab(added);
+    if (tab?.discarded) {
+      if (state.inactiveSince?.[removed] !== undefined) state.inactiveSince[added] = state.inactiveSince[removed];
+      if (state.edited?.[removed]) state.edited[added] = true;
+      if (state.picking[removed]) state.picking[added] = true;
+    }
+    forgetTab(state, removed);
+    await save(state); await refresh();
+  });
+});
+function forgetTab(state: Session, id: number) {
+  delete state.inactiveSince?.[id]; delete state.edited?.[id];
+  delete state.observations[id]; delete state.pending[id]; delete state.picking[id];
+}
 chrome.tabs.onRemoved.addListener(id => {
-  void serial(async () => { const state = await session(); delete state.inactiveSince?.[id]; delete state.observations[id]; delete state.pending[id]; delete state.picking[id]; await save(state); await refresh(); });
+  void serial(async () => { const state = await session(); forgetTab(state, id); await save(state); await refresh(); });
 });
 chrome.permissions.onRemoved.addListener(() => {
-  void serial(async () => { await save(emptySession()); await syncScripts(); await refresh(); });
+  void serial(async () => { await save(emptySession((await session()).edited)); await syncScripts(); await refresh(); });
 });
