@@ -1,4 +1,4 @@
-import { defaults, groupUrl, hostPermission, inGroup, matchesPattern, normalizedText, pageUrl, pathSegments, validateRule, type Rule, type RuleType, type Settings } from './core';
+import { defaults, durationText, groupUrl, hostPermission, inGroup, matchesRule, normalizedText, pageUrl, pathSegments, validateRule, type Rule, type RuleType, type Settings } from './core';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = (id: string) => $<HTMLInputElement>(id);
 const popup = document.body.classList.contains('popup');
@@ -28,7 +28,10 @@ async function access(pattern: string) {
 function card(rule: Rule, onClick: () => void) {
   const button = document.createElement('button'); button.className = 'rule-card';
   const name = document.createElement('strong'); name.textContent = rule.name;
-  const detail = document.createElement('small'); detail.textContent = `${rule.enabled ? '' : 'Paused · '}${new URL(rule.pattern).host} · ${rule.type === 'keepDuplicates' ? 'Keeps duplicates open' : rule.text || '(empty text)'}`;
+  const site = rule.type === 'inactive' && rule.allSites ? 'All websites' : new URL(rule.pattern).host;
+  const action = rule.type === 'inactive' ? 'Inactive for ' + durationText(rule.amount, rule.unit)
+    : rule.type === 'keepDuplicates' ? 'Keeps duplicates open' : rule.text || '(empty text)';
+  const detail = document.createElement('small'); detail.textContent = `${rule.enabled ? '' : 'Paused · '}${site} · ${action}`;
   button.append(name, detail); button.onclick = onClick; return button;
 }
 async function openEditor(tabId?: number, ruleId?: string) {
@@ -40,28 +43,45 @@ async function renderPopup() {
   const status = await send({ type: 'status' }); config = status.config; input('global-enabled').checked = config.enabled;
   const tab = status.tab as chrome.tabs.Tab | undefined;
   sourceId = tab?.id; sourceUrl = tab?.url || '';
-  const matching = config.rules.filter(r => r.enabled && matchesPattern(r.pattern, sourceUrl));
+  const matching = config.rules.filter(r => r.enabled && matchesRule(r, sourceUrl));
   const rules = matching.filter(r => r.type === 'close');
   const ready = Boolean(status.state.pending[sourceId!]) || rules.some(r => Object.entries(status.state.observations).some(([id, value]) => {
     const o = value as { ruleIds: string[]; url: string };
     return o.ruleIds.includes(r.id) && (r.closeRelated ? groupUrl(o.url, r.baseDepth) === groupUrl(sourceUrl, r.baseDepth) : Number(id) === sourceId);
   }));
   const granted = rules.length > 0 && await chrome.permissions.contains({ origins: [hostPermission(rules[0].pattern)] });
-  $('page-status').textContent = !config.enabled ? 'Paused — nothing will close' : !rules.length ? (matching.length ? 'Duplicates of this page stay open' : 'No matching rule') : !granted ? 'Site access needed — edit the rule' : ready ? '● Done — closes after you switch tabs and leave the browser' : 'Watching for completion';
+  const inactive = matching.some(r => r.type === 'inactive');
+  const statusWithoutCompletion = inactive ? 'Closes after inactivity' : matching.length ? 'Duplicates of this page stay open' : 'No matching rule';
+  $('page-status').textContent = !config.enabled ? 'Paused — nothing will close' : !rules.length ? statusWithoutCompletion : !granted ? 'Site access needed — edit the rule' : ready ? '● Done — closes after you switch tabs and leave the browser' : 'Watching for completion';
   const rule = rules[0], base = rule ? groupUrl(sourceUrl, rule.baseDepth) : null;
   const count = base && rule.closeRelated ? status.tabs.filter((t: chrome.tabs.Tab) => t.url && inGroup(t.url, base)).length : rule ? 1 : 0;
-  $('count').textContent = count ? `${count} matching tab${count === 1 ? '' : 's'} · pinned tabs stay open` : 'Choose an element that means this page is done.';
+  $('count').textContent = count ? `${count} matching tab${count === 1 ? '' : 's'} · pinned tabs stay open` : inactive ? 'The timer starts when you switch tabs. Pinned tabs stay open.' : 'Choose an element that means this page is done.';
   $('popup-rules').replaceChildren(...matching.map(r => card(r, () => { void openEditor(sourceId, r.id); })));
   try { pageUrl(sourceUrl); input('new-rule').disabled = false; } catch { input('new-rule').disabled = true; }
 }
 const ruleType = () => $<HTMLSelectElement>('rule-type').value as RuleType;
+function inactivePreview() {
+  const amount = input('amount').valueAsNumber;
+  const duration = amount > 0 && Number.isInteger(amount) ? 'After ' + durationText(amount, input('unit').value) + ' of inactivity, tabs' : 'Tabs';
+  $('inactive-preview').textContent = duration + ' close only while you’re in another app.';
+}
 function applyType() {
-  const keep = ruleType() === 'keepDuplicates';
-  // Hidden required fields would block submitting a keep-duplicates rule.
-  $('completion-fields').hidden = keep; $('keep-hint').hidden = !keep; input('selector').required = !keep;
+  const type = ruleType(), inactive = type === 'inactive';
+  const allSites = inactive && input('apply-to').value === 'all';
+  $('completion-fields').hidden = type !== 'close'; input('selector').required = type === 'close';
+  $('keep-hint').hidden = type !== 'keepDuplicates';
+  $('inactive-scope').hidden = $('inactive-fields').hidden = input('amount').disabled = !inactive;
+  $('all-hint').hidden = !allSites;
+  $('pattern-fields').hidden = input('pattern').disabled = allSites;
+  inactivePreview();
 }
 function readRule(): Rule {
-  return validateRule({ id: editingId || crypto.randomUUID(), type: ruleType(), name: input('name').value, pattern: input('pattern').value.trim(), selector: input('selector').value.trim(), text: input('text').value, baseDepth: Number(input('scope').value), closeRelated: input('related').checked, enabled: input('rule-enabled').checked });
+  const allSites = ruleType() === 'inactive' && input('apply-to').value === 'all';
+  return validateRule({
+    id: editingId || crypto.randomUUID(), type: ruleType(), name: input('name').value, enabled: input('rule-enabled').checked,
+    pattern: allSites ? '' : input('pattern').value.trim(), allSites, amount: input('amount').valueAsNumber, unit: input('unit').value,
+    selector: input('selector').value.trim(), text: input('text').value, baseDepth: Number(input('scope').value), closeRelated: input('related').checked
+  });
 }
 function validateSelector(selector: string) {
   try { document.querySelector(selector); } catch { throw new Error('Invalid CSS selector. Pick another element or edit the selector.'); }
@@ -86,7 +106,12 @@ function preview() {
 }
 function fill(rule?: Rule) {
   editingId = rule?.id || '';
-  $<HTMLSelectElement>('rule-type').value = rule?.type || 'close'; applyType();
+  input('rule-type').value = rule?.type || 'close';
+  const inactive = rule?.type === 'inactive' ? rule : undefined;
+  input('apply-to').value = inactive?.allSites ? 'all' : 'pattern';
+  input('amount').value = String(inactive?.amount ?? 2);
+  input('unit').value = inactive?.unit ?? 'hours';
+  applyType();
   input('name').value = rule?.name || '';
   input('pattern').value = rule?.pattern || (sourceUrl ? pageUrl(sourceUrl).origin + pageUrl(sourceUrl).pathname : '');
   input('selector').value = rule?.selector || ''; input('text').value = rule?.text || '';
@@ -100,10 +125,12 @@ function renderRules() {
   container.replaceChildren(...config.rules.map(r => {
     const button = card(r, () => { fill(r); void storeDraft(); }); if (r.id === editingId) button.classList.add('selected'); return button;
   }));
-  if (!config.rules.length) { const p = document.createElement('p'); p.className = 'muted small'; p.textContent = 'No rules yet. Start on a website using the toolbar button.'; container.append(p); }
+  if (!config.rules.length) { const p = document.createElement('p'); p.className = 'muted small'; p.textContent = 'No rules yet. Choose a rule type to get started.'; container.append(p); }
 }
 async function storeDraft() {
-  await chrome.storage.session.set({ [draftKey()]: { editingId, sourceUrl, type: ruleType(), name: input('name').value, pattern: input('pattern').value, selector: input('selector').value, text: input('text').value, depth: Number(input('scope').value), related: input('related').checked, enabled: input('rule-enabled').checked } });
+  await chrome.storage.session.set({ [draftKey()]: { editingId, sourceUrl, type: ruleType(),
+    scope: input('apply-to').value, amount: input('amount').value, unit: input('unit').value,
+    name: input('name').value, pattern: input('pattern').value, selector: input('selector').value, text: input('text').value, depth: Number(input('scope').value), related: input('related').checked, enabled: input('rule-enabled').checked } });
 }
 async function receivePick() {
   const status = await send({ type: 'status', tabId: sourceId });
@@ -128,7 +155,11 @@ async function initEditor() {
   fill(requested);
   if (!requested && draft && draft.sourceUrl === sourceUrl) {
     editingId = draft.editingId;
-    $<HTMLSelectElement>('rule-type').value = draft.type || 'close'; applyType();
+    input('rule-type').value = draft.type || 'close';
+    input('apply-to').value = draft.scope ?? 'pattern';
+    input('amount').value = draft.amount ?? '2';
+    input('unit').value = draft.unit ?? 'hours';
+    applyType();
     for (const key of ['name', 'pattern', 'selector', 'text']) input(key).value = draft[key];
     input('related').checked = draft.related; input('rule-enabled').checked = draft.enabled; renderScopes(draft.depth);
     $('delete').hidden = !editingId; renderRules();
@@ -137,7 +168,10 @@ async function initEditor() {
   $('rule-form').addEventListener('input', () => { void storeDraft(); });
   $('related').addEventListener('change', preview); $('scope').addEventListener('change', preview);
   $('rule-type').addEventListener('change', applyType);
-  $('blank-rule').onclick = () => { fill(); void storeDraft(); if (!sourceId) error('Open a website and use the toolbar’s “New rule for this page” to start.'); };
+  $('apply-to').addEventListener('change', applyType);
+  $('amount').addEventListener('input', inactivePreview);
+  $('unit').addEventListener('change', inactivePreview);
+  $('blank-rule').onclick = () => { fill(); void storeDraft(); };
   $('pick').onclick = () => { void run(async () => {
     // Request from this click, before awaiting other work, to preserve user activation.
     await access(pageUrl(sourceUrl).origin + '/**'); await storeDraft();

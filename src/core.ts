@@ -1,8 +1,5 @@
-// "close" closes completed pages; "keepDuplicates" only excludes pages from the duplicate sweep.
-export type RuleType = "close" | "keepDuplicates";
-export interface Rule {
+interface RuleFields {
   id: string;
-  type: RuleType;
   name: string;
   pattern: string;
   selector: string;
@@ -11,6 +8,15 @@ export interface Rule {
   closeRelated: boolean;
   enabled: boolean;
 }
+export const timeUnits = { minutes: 60_000, hours: 3_600_000, days: 86_400_000 };
+export type InactiveRule = RuleFields & {
+  type: "inactive";
+  allSites: boolean;
+  amount: number;
+  unit: keyof typeof timeUnits;
+};
+export type Rule = (RuleFields & { type: "close" | "keepDuplicates" }) | InactiveRule;
+export type RuleType = Rule["type"];
 export interface Settings { enabled: boolean; closeDuplicates: boolean; rules: Rule[] }
 export const defaults: Settings = { enabled: true, closeDuplicates: true, rules: [] };
 export function normalizedText(text: string): string { return text.replace(/\s+/g, " ").trim(); }
@@ -67,26 +73,60 @@ export function inGroup(raw: string, base: string): boolean {
     return url.origin === root.origin && (path === prefix || (prefix === "/" ? true : path.startsWith(prefix + "/")));
   } catch { return false; }
 }
+export function matchesRule(rule: Rule, url: string): boolean {
+  if (rule.type !== "inactive" || !rule.allSites) return matchesPattern(rule.pattern, url);
+  try { pageUrl(url); return true; } catch { return false; }
+}
+
+// Chrome's lastAccessed marks selection, not deselection. Record when we first
+// see a tab in the background, and discard that time if it was selected since.
+export function trackInactivity(since: Record<number, number>, tabs: Pick<chrome.tabs.Tab, "id" | "active" | "lastAccessed">[], now: number): boolean {
+  let changed = false;
+  for (const { id, active, lastAccessed } of tabs) {
+    if (!id) continue;
+    if (active) {
+      if (id in since) { delete since[id]; changed = true; }
+    } else if (!(id in since) || (lastAccessed !== undefined && lastAccessed > since[id])) {
+      since[id] = Math.max(now, Math.ceil(lastAccessed ?? 0));
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+export function inactiveDue(rule: InactiveRule, url: string, since: number, now: number): boolean {
+  return rule.enabled && now - since >= rule.amount * timeUnits[rule.unit] && matchesRule(rule, url);
+}
+
+export function durationText(amount: number, unit: string): string {
+  return amount + " " + (amount === 1 ? unit.slice(0, -1) : unit);
+}
+
 export function validateRule(value: unknown): Rule {
   const r = value as Rule;
-  if (r && typeof r === "object" && r.type === "keepDuplicates") {
-    if (typeof r.id !== "string" || !r.id || typeof r.name !== "string" || !r.name.trim() || r.name.length > 100 ||
-        typeof r.pattern !== "string" || r.pattern.length > 2000 || typeof r.enabled !== "boolean")
-      throw new Error("Complete the rule name and URL pattern.");
-    patternParts(r.pattern);
-    return { id:r.id, type:"keepDuplicates", name:r.name.trim(), pattern:r.pattern, selector:"", text:"",
-      baseDepth:0, closeRelated:false, enabled:r.enabled };
-  }
-  // Rules saved before rule types existed are completion rules.
-  if (!r || typeof r !== "object" || (r.type !== undefined && r.type !== "close") || typeof r.id !== "string" || !r.id ||
+  if (!r || typeof r !== "object" || typeof r.id !== "string" || !r.id ||
       typeof r.name !== "string" || !r.name.trim() || r.name.length > 100 ||
-      typeof r.pattern !== "string" || r.pattern.length > 2000 ||
+      typeof r.pattern !== "string" || r.pattern.length > 2000 || typeof r.enabled !== "boolean")
+    throw new Error("Complete the rule name and URL pattern.");
+  if (r.type !== "inactive" || r.allSites !== true) patternParts(r.pattern);
+  const basic = { id:r.id, name:r.name.trim(), pattern:r.pattern, enabled:r.enabled,
+    selector:"", text:"", baseDepth:0, closeRelated:false };
+  if (r.type === "inactive") {
+    if (typeof r.allSites !== "boolean" || (r.allSites && r.pattern !== ""))
+      throw new Error("Choose all websites or a URL pattern.");
+    if (typeof r.unit !== "string" || !Object.hasOwn(timeUnits, r.unit) ||
+        !Number.isSafeInteger(r.amount) || r.amount < 1 || !Number.isSafeInteger(r.amount * timeUnits[r.unit]))
+      throw new Error("Enter a positive whole number of minutes, hours or days.");
+    return { ...basic, type:"inactive", allSites:r.allSites, amount:r.amount, unit:r.unit };
+  }
+  if (r.type === "keepDuplicates") return { ...basic, type:"keepDuplicates" };
+  // Rules saved before rule types existed are completion rules.
+  if ((r.type !== undefined && r.type !== "close") ||
       typeof r.selector !== "string" || !r.selector.trim() || r.selector.length > 2000 ||
       typeof r.text !== "string" || r.text.length > 2000 ||
       !Number.isInteger(r.baseDepth) || r.baseDepth < 0 || r.baseDepth > 100 ||
-      typeof r.closeRelated !== "boolean" || typeof r.enabled !== "boolean")
+      typeof r.closeRelated !== "boolean")
     throw new Error("Complete the rule name, URL pattern, and completion selector.");
-  patternParts(r.pattern);
-  return { id:r.id, type:"close", name:r.name.trim(), pattern:r.pattern, selector:r.selector, text:normalizedText(r.text),
-    baseDepth:r.baseDepth, closeRelated:r.closeRelated, enabled:r.enabled };
+  return { ...basic, type:"close", selector:r.selector, text:normalizedText(r.text),
+    baseDepth:r.baseDepth, closeRelated:r.closeRelated };
 }

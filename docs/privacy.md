@@ -10,7 +10,8 @@ advertising, remote code, or backend service.
 ## Data used and why
 
 - **Open tabs:** Tab URLs and tab state, such as selection, last use, loading,
-  pinning and whether a browser window has focus, are used to match rules, group related tabs, find exact duplicate tabs, show
+  pinning and whether a browser window has focus, are used to match rules, group related tabs,
+  measure tab inactivity, find exact duplicate tabs, show
   status and decide which tabs may close. Temporary URLs can include query strings and fragments even though
   rule matching and grouping ignore them. TabDone does not use Chrome's browsing
   history API.
@@ -31,7 +32,7 @@ URLs you choose contain sensitive information.
 
 Saved settings and rules use Chrome's local extension storage, not Chrome Sync.
 They remain until you change/delete them or uninstall the extension. Temporary
-tab observations, queued closures, picker results and editor drafts use session
+tab observations, inactivity timers, queued closures, picker results and editor drafts use session
 storage, which is cleared when the browser session ends. Matching and edit flags
 also use memory in the page's extension script; reloading a page resets its edit flag.
 

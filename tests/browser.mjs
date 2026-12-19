@@ -84,7 +84,7 @@ try {
   async function leave() {
     execFileSync('xdotool', ['windowfocus', '--sync', awayWindow]);
     await until(async () => !await focused(), 'browser loses focus');
-    await worker.evaluate(() => chrome.alarms.create('sweep', { when: Date.now(), periodInMinutes: 0.5 }));
+    await worker.evaluate(() => chrome.alarms.create('sweep', { when: new Date().getTime(), periodInMinutes: 0.5 }));
   }
   async function back() {
     await worker.evaluate(id => chrome.windows.update(id, { focused: true }), mainWindow);
@@ -271,6 +271,51 @@ try {
   await until(() => controlA.isClosed() !== controlB.isClosed(), 'unexcluded duplicate closes in the same sweep'); await sleep(500); await back();
   assert.equal(keepA.isClosed(), false, 'excluded duplicates stay open'); assert.equal(keepB.isClosed(), false);
   console.log('Duplicate sweep, protections, keep-duplicates rule, and setting passed');
+  // Use the real alarm and tab events, advancing only the worker's inactivity clock.
+  const old = await open('/idle/old'), revisited = await open('/idle/revisited'), outside = await open('/outside');
+  const active = await open('/idle/active');
+  const revisitId = await tabId(revisited);
+  await editor2.bringToFront();
+  await editor2.locator('#blank-rule').click();
+  await editor2.selectOption('#rule-type', 'inactive');
+  await editor2.fill('#name', 'Old tabs');
+  await editor2.fill('#pattern', origin + '/idle/**');
+  await editor2.fill('#amount', '1');
+  await editor2.selectOption('#unit', 'minutes');
+  const saveInactive = async () => {
+    await editor2.getByRole('button', { name: 'Save rule', exact: true }).click();
+    await until(async () => (await editor2.locator('#saved').innerText()) === 'Rule saved.', 'save inactivity rule');
+  };
+  await saveInactive();
+  await activate(active);
+  await awayFor();
+  assert.ok(!old.isClosed(), 'nothing expires early');
+  const advance = () => worker.evaluate(() => { const now = Date.now; Date.now = () => now() + 61_000; });
+  await advance();
+  await activate(revisited);
+  await until(async () => !(revisitId in (await state()).inactiveSince), 'reselection clears the timer');
+  await activate(active);
+  await until(async () => (await state()).inactiveSince[revisitId], 'deselection restarts the timer');
+  assert.ok(!old.isClosed(), 'an expired tab stays open while browsing');
+  await leave(); await until(() => old.isClosed(), 'expired matching tab closes'); await back();
+  assert.ok(!active.isClosed() && !revisited.isClosed() && !outside.isClosed());
+
+  await editor2.bringToFront();
+  await editor2.reload();
+  await editor2.getByRole('button', { name: /Old tabs/ }).click();
+  assert.equal(await editor2.inputValue('#amount'), '1');
+  assert.equal(await editor2.inputValue('#unit'), 'minutes');
+  await editor2.selectOption('#apply-to', 'all');
+  assert.ok(await editor2.locator('#pattern').isHidden());
+  await saveInactive();
+  assert.ok((await editor2.innerText('#rule-list')).includes('All websites · Inactive for 1 minute'));
+  await editor2.screenshot({ path: join(shots, 'editor-inactive.png'), fullPage: true });
+  await activate(active);
+  await advance();
+  await leave(); await until(() => outside.isClosed() && revisited.isClosed(), 'all websites closes expired tabs outside the pattern');
+  await back();
+  assert.ok(!pinned.isClosed() && !active.isClosed() && !dirty.isClosed() && !editor2.isClosed());
+  console.log('Inactivity scope, timer reset, global rule, and protections passed');
   console.log(`Screenshots: ${shots}`);
 } finally {
   away?.kill(); await context?.close(); await new Promise(r => server.close(r)); await rm(profile, { recursive: true, force: true });
