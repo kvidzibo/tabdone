@@ -233,13 +233,17 @@ async function message(msg: any, sender: chrome.runtime.MessageSender) {
   if (!trustedUI(sender) && sender.tab?.id && sender.frameId === 0 && sender.id === chrome.runtime.id) {
     const id = sender.tab.id;
     const tab = await getTab(id);
-    if (!tab || tab.url !== msg.url || tab.pendingUrl) return { ok: false };
-    // Edits can happen before subresources finish. Retain the flag even then:
-    // a discarded tab has no live script to answer edit checks.
+    if (!tab || tab.url !== msg.url) return { ok: false };
+    // The current document remains live during a pending navigation (e.g. a
+    // 204 response never replaces it). Only retain its edits, not completions.
+    // The loading event at navigation commit clears the previous document's flag.
     const dirtyReport = msg.type === 'observe' && msg.dirty === true;
-    if (tab.status === 'loading' && !dirtyReport) return { ok: false };
+    if (dirtyReport) (state.edited ??= {})[id] = true;
+    if (tab.pendingUrl || tab.status === 'loading') {
+      if (dirtyReport) await save(state);
+      return { ok: false };
+    }
     if (msg.type === 'observe') {
-      if (dirtyReport) (state.edited ??= {})[id] = true;
       const config = await settings();
       const ids: string[] = [];
       if (config.enabled && !msg.dirty && !state.picking[id] && Array.isArray(msg.readyRuleIds)) {

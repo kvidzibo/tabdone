@@ -307,8 +307,22 @@ try {
   const historyId = await tabId(restored);
   await until(() => inspectTab(historyId), 'watcher on history page');
   await restored.evaluate(() => window.addEventListener('pageshow', e => { window.restored = e.persisted; }));
-  await restored.locator('textarea').fill('Keep after going back');
-  await until(async () => (await state()).edited?.[historyId], 'edit recorded before navigation');
+  // A 204 leaves the original document in place. Type before the response.
+  let finishNavigation;
+  const pending = new Promise(resolve => { finishNavigation = resolve; });
+  await restored.route('**/no-content', async route => { await pending; await route.fulfill({ status: 204 }); });
+  const client = await context.newCDPSession(restored);
+  await restored.locator('textarea').focus();
+  const navigationRequest = client.send('Page.navigate', { url: origin + '/no-content' });
+  const pendingUrl = () => worker.evaluate(async id => (await chrome.tabs.get(id)).pendingUrl, historyId);
+  await until(pendingUrl, 'navigation is pending');
+  await client.send('Input.insertText', { text: 'Keep after going back' });
+  await until(async () => (await state()).edited?.[historyId], 'edit recorded during pending navigation');
+  finishNavigation();
+  await navigationRequest;
+  await client.detach();
+  await until(async () => !await pendingUrl(), '204 kept the current document');
+  assert.ok((await state()).edited?.[historyId], '204 does not clear the edit');
   await restored.goto(origin + '/another-page');
   await until(async () => !(await state()).edited?.[historyId], 'new page has no edit flag');
   await restored.evaluate(() => history.back());
