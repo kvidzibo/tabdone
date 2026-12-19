@@ -10,8 +10,8 @@
 <label for="rule-type">Rule type</label><select id="rule-type"><option value="close">Close when done</option><option value="inactive">Close inactive tabs</option><option value="keepDuplicates">Keep duplicates open</option></select>
 <label for="name">Rule name</label><input id="name" maxlength="100" required placeholder="Merged PRs">
 <div id="inactive-scope" hidden>
-<label for="apply-to">Apply to</label><select id="apply-to"><option value="pattern">Pages matching a URL pattern</option><option value="all">All websites</option></select>
-<p id="all-hint" class="hint" hidden>Includes all HTTP and HTTPS pages. Browser pages such as Settings are excluded.</p>
+<label for="apply-to">Apply to</label><select id="apply-to"><option value="pattern">Pages matching a URL pattern</option><option value="all">Websites, local files and new tabs</option></select>
+<p id="all-hint" class="hint" hidden>Includes HTTP and HTTPS pages, local files and Chrome’s New Tab page. Other browser pages stay open. Pin local files with unsaved work: TabDone can’t detect edits in them.</p>
 </div>
 <div id="pattern-fields">
 <label for="pattern">Pages matching</label><input id="pattern" required spellcheck="false" placeholder="https://github.com/**/pull/**">

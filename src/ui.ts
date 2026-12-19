@@ -28,7 +28,7 @@ async function access(pattern: string) {
 function card(rule: Rule, onClick: () => void) {
   const button = document.createElement('button'); button.className = 'rule-card';
   const name = document.createElement('strong'); name.textContent = rule.name;
-  const site = rule.type === 'inactive' && rule.allSites ? 'All websites' : new URL(rule.pattern).host;
+  const site = rule.type === 'inactive' && rule.allSites ? 'Websites, local files and new tabs' : new URL(rule.pattern).host;
   const action = rule.type === 'inactive' ? 'Inactive for ' + durationText(rule.amount, rule.unit)
     : rule.type === 'keepDuplicates' ? 'Keeps duplicates open' : rule.text || '(empty text)';
   const detail = document.createElement('small'); detail.textContent = `${rule.enabled ? '' : 'Paused · '}${site} · ${action}`;

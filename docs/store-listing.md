@@ -34,7 +34,7 @@ Features:
 - Match exact, case-sensitive text with normalized whitespace.
 - See watching/done status and matching-tab counts in the toolbar popup.
 - Pause globally, disable individual rules, or edit and delete them at any time.
-- Close tabs after a period of inactivity on matching pages or all websites.
+- Close inactive tabs on matching websites or across websites, local files and Chrome’s New Tab page.
 - Close duplicate tabs with exactly the same URL (on by default; can be turned off or limited by rules).
 - Keep pinned tabs, selected tabs in every window, and pages with detected edits open.
 
@@ -52,8 +52,10 @@ tab state and drafts stay in session storage. The extension transmits none of
 this data to the developer or third parties. No account, analytics or backend is
 required. Site access is requested when you pick, test or enable a rule.
 
-Requires Chrome/Chromium 121 or newer. Supports top-level HTTP(S) pages, not browser
-internal pages, iframe contents or shadow-DOM selection. A site's completion
+Requires Chrome/Chromium 121 or newer. Global inactivity rules can close local files
+and Chrome’s New Tab page. Pin files with unsaved edits; TabDone can’t detect them.
+Other rules support only top-level HTTP(S) pages. The picker does not support
+iframe contents or shadow-DOM selection. A site's completion
 indicator must update on the page; TabDone does not poll service APIs.
 
 ## Privacy practices

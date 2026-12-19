@@ -75,7 +75,17 @@ export function inGroup(raw: string, base: string): boolean {
 }
 export function matchesRule(rule: Rule, url: string): boolean {
   if (rule.type !== "inactive" || !rule.allSites) return matchesPattern(rule.pattern, url);
-  try { pageUrl(url); return true; } catch { return false; }
+  // Only global inactivity rules extend beyond websites. Match Chrome's
+  // New Tab page exactly, not arbitrary internal pages or about:blank.
+  if (url === "chrome://newtab/") return true;
+  try {
+    if (url.startsWith("file:")) {
+      const file = new URL(url);
+      return !file.host && !file.pathname.startsWith("//");
+    }
+    pageUrl(url);
+    return true;
+  } catch { return false; }
 }
 
 // Chrome's lastAccessed marks selection, not deselection. Record when we first
@@ -113,7 +123,7 @@ export function validateRule(value: unknown): Rule {
     selector:"", text:"", baseDepth:0, closeRelated:false };
   if (r.type === "inactive") {
     if (typeof r.allSites !== "boolean" || (r.allSites && r.pattern !== ""))
-      throw new Error("Choose all websites or a URL pattern.");
+      throw new Error("Choose an inactivity scope or a URL pattern.");
     if (typeof r.unit !== "string" || !Object.hasOwn(timeUnits, r.unit) ||
         !Number.isSafeInteger(r.amount) || r.amount < 1 || !Number.isSafeInteger(r.amount * timeUnits[r.unit]))
       throw new Error("Enter a positive whole number of minutes, hours or days.");

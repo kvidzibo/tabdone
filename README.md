@@ -64,8 +64,14 @@ and **Ⅱ** when paused. Counts include protected tabs. The popup has a global p
 ## Inactive tabs
 
 In **Manage rules** → **+ New**, choose **Close inactive tabs**. Enter a name,
-choose a URL pattern or **All websites** (HTTP and HTTPS only), then set a whole
+choose a URL pattern or **Websites, local files and new tabs**, then set a whole
 number of minutes, hours or days. Save the rule. No site access is requested.
+
+The global scope (previously **All websites**) includes HTTP(S) pages, local
+`file:///` tabs and Chrome’s New Tab page (`chrome://newtab/`). This also applies
+to existing global rules. Other browser pages and `about:blank` stay open.
+TabDone uses file URLs, not file contents. It can’t detect edits in local files,
+so pin any with unsaved work.
 
 Each tab's timer starts when you switch away or open it in the background.
 Returning to the tab resets it. If several rules match, the shortest duration
@@ -101,8 +107,9 @@ pattern. It needs no completion element or site access.
 - Completion and queued tabs survive service-worker suspension, but not a browser
   restart. Navigation, rule or pause changes, or permission removal clear stale state.
   A completed group is armed at the first sweep; only tabs present then are queued.
-- Top-level HTTP(S) pages only. No browser-internal pages, iframes, or shadow-DOM
-  selection. Pickers may use positional selectors when stable attributes are absent.
+- Completion rules, URL patterns and duplicate cleanup only apply to top-level
+  HTTP(S) pages. No iframe or shadow-DOM selection. Pickers may use positional
+  selectors when stable attributes are absent.
 - Site markup can change; test selectors carefully. A broad selector or close
   scope can close unintended tabs. A page merged elsewhere must update before
   TabDone can observe it. There is no API polling.

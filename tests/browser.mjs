@@ -1,6 +1,7 @@
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
-import { mkdtemp, rm, mkdir } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { execFileSync, spawn } from 'node:child_process';
 import { resolve, join } from 'node:path';
@@ -277,6 +278,11 @@ try {
   const old = await open('/idle/old'), revisited = await open('/idle/revisited'), outside = await open('/outside');
   const memorySaver = await open('/idle/discarded'), draft = await open('/idle/draft');
   const memoryId = await tabId(memorySaver), draftId = await tabId(draft);
+  const file = join(profile, 'Local page.html');
+  await writeFile(file, '<title>Local file</title>');
+  const local = await context.newPage(); await local.goto(pathToFileURL(file).href);
+  const newTab = await worker.evaluate(async () => (await chrome.tabs.create({})).id);
+  const settingsTab = await worker.evaluate(async () => (await chrome.tabs.create({ url: 'chrome://settings/' })).id);
   const active = await open('/idle/active');
   const revisitId = await tabId(revisited);
   await editor2.bringToFront();
@@ -363,6 +369,7 @@ try {
   await leave(); await until(() => stalled.isClosed(), 'retry responsive tab on the next sweep'); await back();
   assert.ok(await exists(unloadedDraft), 'discarded tab with detected edits stays open');
   assert.ok(!active.isClosed() && !revisited.isClosed() && !outside.isClosed());
+  assert.ok(!local.isClosed() && await exists(newTab), 'pattern rules leave files and new tabs alone');
 
   await editor2.bringToFront();
   await editor2.reload();
@@ -372,13 +379,15 @@ try {
   await editor2.selectOption('#apply-to', 'all');
   assert.ok(await editor2.locator('#pattern').isHidden());
   await saveInactive();
-  assert.ok((await editor2.innerText('#rule-list')).includes('All websites · Inactive for 1 minute'));
+  assert.ok((await editor2.innerText('#rule-list')).includes('Websites, local files and new tabs · Inactive for 1 minute'));
   await editor2.screenshot({ path: join(shots, 'editor-inactive.png'), fullPage: true });
   await activate(active);
   await advance();
-  await leave(); await until(() => outside.isClosed() && revisited.isClosed(), 'all websites closes expired tabs outside the pattern');
+  await leave(); await until(async () => outside.isClosed() && revisited.isClosed() && local.isClosed() && !await exists(newTab),
+    'global inactivity closes expired websites, local files and new tabs');
   await back();
   assert.ok(!pinned.isClosed() && !active.isClosed() && !dirty.isClosed() && !editor2.isClosed());
+  assert.ok(await exists(settingsTab), 'other Chrome pages stay open');
   assert.ok(await exists(unloadedDraft), 'edited tab still protected after changing scope');
   assert.ok(await exists(unloadedHistory), 'history-restored edits survive discard and sweep');
   console.log('Inactivity scope, timer reset, global rule, and protections passed');
