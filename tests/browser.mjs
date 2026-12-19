@@ -29,6 +29,7 @@ try {
   context = await chromium.launchPersistentContext(profile, {
     executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', headless: false,
     viewport: { width: 1160, height: 1000 },
+    ignoreDefaultArgs: ['--disable-back-forward-cache'],
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--no-first-run', '--no-default-browser-check'],
   });
   // Another app's window to switch to: ImageMagick's built-in logo, titled for lookup.
@@ -300,6 +301,19 @@ try {
   await until(async () => (await state()).edited?.[draftId], 'edit reported during loading');
   finishImage();
   await draft.waitForLoadState();
+
+  // History restores reuse the page script, but navigating away cleared the worker flag.
+  const restored = await open('/idle/history');
+  const historyId = await tabId(restored);
+  await until(() => inspectTab(historyId), 'watcher on history page');
+  await restored.evaluate(() => window.addEventListener('pageshow', e => { window.restored = e.persisted; }));
+  await restored.locator('textarea').fill('Keep after going back');
+  await until(async () => (await state()).edited?.[historyId], 'edit recorded before navigation');
+  await restored.goto(origin + '/another-page');
+  await until(async () => !(await state()).edited?.[historyId], 'new page has no edit flag');
+  await restored.evaluate(() => history.back());
+  await restored.waitForFunction(() => window.restored === true);
+  await until(async () => (await state()).edited?.[historyId], 'edit restored from back/forward cache');
   await activate(active);
   await awayFor();
   assert.ok(!old.isClosed(), 'nothing expires early');
@@ -308,6 +322,7 @@ try {
   await advance();
   const discard = id => worker.evaluate(async id => (await chrome.tabs.discard(id)).id, id);
   const unloaded = await discard(memoryId), unloadedDraft = await discard(draftId);
+  const unloadedHistory = await discard(historyId);
   await until(async () => (await state()).inactiveSince[unloaded] === started, 'discard preserves timer');
   await activate(revisited);
   await until(async () => !(revisitId in (await state()).inactiveSince), 'reselection clears the timer');
@@ -335,6 +350,7 @@ try {
   await back();
   assert.ok(!pinned.isClosed() && !active.isClosed() && !dirty.isClosed() && !editor2.isClosed());
   assert.ok(await exists(unloadedDraft), 'edited tab still protected after changing scope');
+  assert.ok(await exists(unloadedHistory), 'history-restored edits survive discard and sweep');
   console.log('Inactivity scope, timer reset, global rule, and protections passed');
   console.log(`Screenshots: ${shots}`);
 } finally {

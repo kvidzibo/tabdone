@@ -233,11 +233,11 @@ async function message(msg: any, sender: chrome.runtime.MessageSender) {
   if (!trustedUI(sender) && sender.tab?.id && sender.frameId === 0 && sender.id === chrome.runtime.id) {
     const id = sender.tab.id;
     const tab = await getTab(id);
-    if (!tab || tab.url !== msg.url) return { ok: false };
+    if (!tab || tab.url !== msg.url || tab.pendingUrl) return { ok: false };
     // Edits can happen before subresources finish. Retain the flag even then:
     // a discarded tab has no live script to answer edit checks.
     const dirtyReport = msg.type === 'observe' && msg.dirty === true;
-    if ((tab.pendingUrl || tab.status === 'loading') && !dirtyReport) return { ok: false };
+    if (tab.status === 'loading' && !dirtyReport) return { ok: false };
     if (msg.type === 'observe') {
       if (dirtyReport) (state.edited ??= {})[id] = true;
       const config = await settings();
