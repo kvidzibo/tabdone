@@ -351,7 +351,10 @@ try {
   await debuggerSession.send('Debugger.enable');
   await debuggerSession.send('Debugger.pause');
   try {
+    // A rule test uses the same worker queue as the alarm.
+    const preview = editor2.evaluate(({ tabId, rule }) => chrome.runtime.sendMessage({ type: 'test', tabId, rule }), { tabId: stalledId, rule: { ...rule, pattern: origin + '/idle/**' } });
     await leave(); await until(async () => old.isClosed() && !await exists(unloaded), 'expired loaded and discarded tabs close despite stalled watcher');
+    assert.ok((await preview).error, 'testing the stalled page fails without blocking the sweep');
     assert.ok(await exists(stalledId), 'keep the unresponsive tab open');
   } finally {
     await debuggerSession.detach();
