@@ -34,6 +34,7 @@ Features:
 - Match exact, case-sensitive text with normalized whitespace.
 - See watching/done status and matching-tab counts in the toolbar popup.
 - Pause globally, disable individual rules, or edit and delete them at any time.
+- Close tabs after a period of inactivity on matching pages or all websites.
 - Close duplicate tabs with exactly the same URL (on by default; can be turned off or limited by rules).
 - Keep pinned tabs, selected tabs in every window, and pages with detected edits open.
 
@@ -61,7 +62,7 @@ indicator must update on the page; TabDone does not poll service APIs.
 
 Automatically close completed browser tabs and optionally related tabs, using
 user-defined URL patterns and visible page-completion indicators, and close
-duplicate tabs showing exactly the same URL.
+inactive tabs or duplicate tabs showing exactly the same URL.
 
 ### Permission justifications
 

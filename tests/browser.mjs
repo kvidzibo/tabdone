@@ -29,6 +29,7 @@ try {
   context = await chromium.launchPersistentContext(profile, {
     executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', headless: false,
     viewport: { width: 1160, height: 1000 },
+    ignoreDefaultArgs: ['--disable-back-forward-cache'],
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--no-first-run', '--no-default-browser-check'],
   });
   // Another app's window to switch to: ImageMagick's built-in logo, titled for lookup.
@@ -84,7 +85,7 @@ try {
   async function leave() {
     execFileSync('xdotool', ['windowfocus', '--sync', awayWindow]);
     await until(async () => !await focused(), 'browser loses focus');
-    await worker.evaluate(() => chrome.alarms.create('sweep', { when: Date.now(), periodInMinutes: 0.5 }));
+    await worker.evaluate(() => chrome.alarms.create('sweep', { when: new Date().getTime(), periodInMinutes: 0.5 }));
   }
   async function back() {
     await worker.evaluate(id => chrome.windows.update(id, { focused: true }), mainWindow);
@@ -271,6 +272,100 @@ try {
   await until(() => controlA.isClosed() !== controlB.isClosed(), 'unexcluded duplicate closes in the same sweep'); await sleep(500); await back();
   assert.equal(keepA.isClosed(), false, 'excluded duplicates stay open'); assert.equal(keepB.isClosed(), false);
   console.log('Duplicate sweep, protections, keep-duplicates rule, and setting passed');
+  // Use the real alarm and tab events, advancing only the worker's inactivity clock.
+  const old = await open('/idle/old'), revisited = await open('/idle/revisited'), outside = await open('/outside');
+  const memorySaver = await open('/idle/discarded'), draft = await open('/idle/draft');
+  const memoryId = await tabId(memorySaver), draftId = await tabId(draft);
+  const active = await open('/idle/active');
+  const revisitId = await tabId(revisited);
+  await editor2.bringToFront();
+  await editor2.locator('#blank-rule').click();
+  await editor2.selectOption('#rule-type', 'inactive');
+  await editor2.fill('#name', 'Old tabs');
+  await editor2.fill('#pattern', origin + '/idle/**');
+  await editor2.fill('#amount', '1');
+  await editor2.selectOption('#unit', 'minutes');
+  const saveInactive = async () => {
+    await editor2.getByRole('button', { name: 'Save rule', exact: true }).click();
+    await until(async () => (await editor2.locator('#saved').innerText()) === 'Rule saved.', 'save inactivity rule');
+  };
+  await saveInactive();
+  // The watcher runs on this site, but no completion rule matches this path.
+  // Hold a subresource open so typing happens while the tab is still loading.
+  let finishImage;
+  const imageReady = new Promise(resolve => { finishImage = resolve; });
+  await draft.route('**/slow.png', async route => { await imageReady; await route.fulfill({ body: '' }); });
+  await draft.goto(origin + '/idle/draft-initial', { waitUntil: 'domcontentloaded' });
+  await until(() => inspectTab(draftId), 'watcher on loading page');
+  await draft.locator('textarea').fill('Keep this draft');
+  await until(async () => (await state()).edited?.[draftId], 'edit reported during loading');
+  finishImage();
+  await draft.waitForLoadState();
+
+  // History restores reuse the page script, but navigating away cleared the worker flag.
+  const restored = await open('/idle/history');
+  const historyId = await tabId(restored);
+  await until(() => inspectTab(historyId), 'watcher on history page');
+  await restored.evaluate(() => window.addEventListener('pageshow', e => { window.restored = e.persisted; }));
+  // A 204 leaves the original document in place. Type before the response.
+  let finishNavigation;
+  const pending = new Promise(resolve => { finishNavigation = resolve; });
+  await restored.route('**/no-content', async route => { await pending; await route.fulfill({ status: 204 }); });
+  const client = await context.newCDPSession(restored);
+  await restored.locator('textarea').focus();
+  const navigationRequest = client.send('Page.navigate', { url: origin + '/no-content' });
+  const pendingUrl = () => worker.evaluate(async id => (await chrome.tabs.get(id)).pendingUrl, historyId);
+  await until(pendingUrl, 'navigation is pending');
+  await client.send('Input.insertText', { text: 'Keep after going back' });
+  await until(async () => (await state()).edited?.[historyId], 'edit recorded during pending navigation');
+  finishNavigation();
+  await navigationRequest;
+  await client.detach();
+  await until(async () => !await pendingUrl(), '204 kept the current document');
+  assert.ok((await state()).edited?.[historyId], '204 does not clear the edit');
+  await restored.goto(origin + '/another-page');
+  await until(async () => !(await state()).edited?.[historyId], 'new page has no edit flag');
+  await restored.evaluate(() => history.back());
+  await restored.waitForFunction(() => window.restored === true);
+  await until(async () => (await state()).edited?.[historyId], 'edit restored from back/forward cache');
+  await activate(active);
+  await awayFor();
+  assert.ok(!old.isClosed(), 'nothing expires early');
+  const advance = () => worker.evaluate(() => { const now = Date.now; Date.now = () => now() + 61_000; });
+  const started = (await state()).inactiveSince[memoryId];
+  await advance();
+  const discard = id => worker.evaluate(async id => (await chrome.tabs.discard(id)).id, id);
+  const unloaded = await discard(memoryId), unloadedDraft = await discard(draftId);
+  const unloadedHistory = await discard(historyId);
+  await until(async () => (await state()).inactiveSince[unloaded] === started, 'discard preserves timer');
+  await activate(revisited);
+  await until(async () => !(revisitId in (await state()).inactiveSince), 'reselection clears the timer');
+  await activate(active);
+  await until(async () => (await state()).inactiveSince[revisitId], 'deselection restarts the timer');
+  assert.ok(!old.isClosed(), 'an expired tab stays open while browsing');
+  await leave(); await until(async () => old.isClosed() && !await exists(unloaded), 'expired loaded and discarded tabs close');
+  await back();
+  assert.ok(await exists(unloadedDraft), 'discarded tab with detected edits stays open');
+  assert.ok(!active.isClosed() && !revisited.isClosed() && !outside.isClosed());
+
+  await editor2.bringToFront();
+  await editor2.reload();
+  await editor2.getByRole('button', { name: /Old tabs/ }).click();
+  assert.equal(await editor2.inputValue('#amount'), '1');
+  assert.equal(await editor2.inputValue('#unit'), 'minutes');
+  await editor2.selectOption('#apply-to', 'all');
+  assert.ok(await editor2.locator('#pattern').isHidden());
+  await saveInactive();
+  assert.ok((await editor2.innerText('#rule-list')).includes('All websites · Inactive for 1 minute'));
+  await editor2.screenshot({ path: join(shots, 'editor-inactive.png'), fullPage: true });
+  await activate(active);
+  await advance();
+  await leave(); await until(() => outside.isClosed() && revisited.isClosed(), 'all websites closes expired tabs outside the pattern');
+  await back();
+  assert.ok(!pinned.isClosed() && !active.isClosed() && !dirty.isClosed() && !editor2.isClosed());
+  assert.ok(await exists(unloadedDraft), 'edited tab still protected after changing scope');
+  assert.ok(await exists(unloadedHistory), 'history-restored edits survive discard and sweep');
+  console.log('Inactivity scope, timer reset, global rule, and protections passed');
   console.log(`Screenshots: ${shots}`);
 } finally {
   away?.kill(); await context?.close(); await new Promise(r => server.close(r)); await rm(profile, { recursive: true, force: true });

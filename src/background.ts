@@ -1,9 +1,12 @@
-import { defaults, groupUrl, hostPermission, inGroup, matchesPattern, pageUrl, validateRule, type Rule, type Settings } from './core';
+import { defaults, groupUrl, hostPermission, inactiveDue, inGroup, matchesPattern, matchesRule, pageUrl, trackInactivity, validateRule, type InactiveRule, type Rule, type Settings } from './core';
 
 type Observation = { url: string; ruleIds: string[]; armedRuleIds: string[]; documentId: string };
 type Pending = { url: string; ruleId: string; sourceId: number; base: string };
-type Session = { observations: Record<string, Observation>; pending: Record<string, Pending>; picking: Record<string, boolean>; picked?: { tabId: number; url: string; selector: string; text: string } };
-const emptySession = (): Session => ({ observations: {}, pending: {}, picking: {} });
+type Session = {
+  inactiveSince?: Record<number, number>;
+  edited?: Record<number, boolean>;
+  observations: Record<string, Observation>; pending: Record<string, Pending>; picking: Record<string, boolean>; picked?: { tabId: number; url: string; selector: string; text: string } };
+const emptySession = (edited?: Session['edited']): Session => ({ observations: {}, pending: {}, picking: {}, edited });
 let queue: Promise<unknown> = Promise.resolve();
 function serial<T>(work: () => Promise<T>): Promise<T> {
   const next = queue.then(work, work);
@@ -137,15 +140,44 @@ async function closeDuplicates(state: Session, config: Settings) {
     }
   }
 }
-async function badges(state: Session, config: Settings) {
+function inactiveRules(config: Settings) {
+  return config.rules.filter((r): r is InactiveRule => r.type === 'inactive' && r.enabled);
+}
+
+async function closeInactive(state: Session, config: Settings) {
+  const rules = inactiveRules(config);
+  if (!rules.length) return;
   const tabs = await chrome.tabs.query({});
+  const since = state.inactiveSince ??= {};
+  trackInactivity(since, tabs, Date.now());
+  function eligible(tab: chrome.tabs.Tab, id: number, url: string) {
+    const stable = tab.status === 'complete' || (tab.discarded && tab.status === 'unloaded');
+    return stable && !tab.active && !tab.pinned && !state.picking[id] && !state.edited?.[id] &&
+      tab.url === url && !tab.pendingUrl && (tab.lastAccessed ?? 0) <= since[id];
+  }
+  for (const tab of tabs) {
+    const { id, url } = tab;
+    if (!id || !url || !eligible(tab, id, url)) continue;
+    const due = (rule: InactiveRule) => inactiveDue(rule, url, since[id], Date.now());
+    if (!rules.some(due) || await edited(id, url)) continue;
+    const latest = await settings();
+    if (!latest.enabled || !inactiveRules(latest).some(due)) continue;
+    const current = await getTab(id);
+    if (!current || !eligible(current, id, url)) continue;
+    if (!await unfocused()) return;
+    try { await chrome.tabs.remove(id); } catch { /* Already closed. */ }
+  }
+}
+
+async function badges(state: Session, config: Settings, tabs: chrome.tabs.Tab[]) {
   for (const tab of tabs) {
     if (!tab.id) continue;
     let text = '', color = '#64748b', title = 'TabDone — no matching rule';
     if (!config.enabled) { text = 'Ⅱ'; title = 'TabDone — paused'; }
     else if (tab.url) {
       const rule = config.rules.find(r => r.enabled && r.type === 'close' && matchesPattern(r.pattern, tab.url!));
-      if (!rule && config.rules.some(r => r.enabled && matchesPattern(r.pattern, tab.url!))) title = 'TabDone — duplicates of this page stay open';
+      if (!rule && config.rules.some(r => r.enabled && r.type === 'inactive' && matchesRule(r, tab.url!))) title = 'TabDone — closes after inactivity';
+      else if (!rule && config.rules.some(r => r.enabled && r.type === 'keepDuplicates' && matchesPattern(r.pattern, tab.url!))) title = 'TabDone — duplicates of this page stay open';
       if (rule && await allowed(rule)) {
         const base = groupUrl(tab.url, rule.baseDepth);
         if (base) {
@@ -168,16 +200,21 @@ async function refresh() {
   const config = await settings();
   const state = await session();
   if (!config.enabled) { state.observations = {}; state.pending = {}; await save(state); }
-  await badges(state, config);
+  const tabs = await chrome.tabs.query({});
+  if (config.enabled && inactiveRules(config).length) {
+    const start = !state.inactiveSince;
+    if (trackInactivity(state.inactiveSince ??= {}, tabs, Date.now()) || start) await save(state);
+  }
+  await badges(state, config, tabs);
 }
 // All closing happens here, only while no browser window has focus.
 async function sweep() {
   const config = await settings();
   const state = await session();
-  if (config.enabled) { await arm(state, config); await closePending(state, config); await closeDuplicates(state, config); }
+  if (config.enabled) { await arm(state, config); await closePending(state, config); await closeDuplicates(state, config); await closeInactive(state, config); }
   else { state.observations = {}; state.pending = {}; }
   await save(state);
-  await badges(state, config);
+  await badges(state, config, await chrome.tabs.query({}));
 }
 // Some Linux window managers briefly report no focus between two browser windows,
 // so focus loss must last 500 ms without any reported focus gain, whichever trigger noticed it.
@@ -196,7 +233,16 @@ async function message(msg: any, sender: chrome.runtime.MessageSender) {
   if (!trustedUI(sender) && sender.tab?.id && sender.frameId === 0 && sender.id === chrome.runtime.id) {
     const id = sender.tab.id;
     const tab = await getTab(id);
-    if (!tab || tab.url !== msg.url || tab.pendingUrl || tab.status === 'loading') return { ok: false };
+    if (!tab || tab.url !== msg.url) return { ok: false };
+    // The current document remains live during a pending navigation (e.g. a
+    // 204 response never replaces it). Only retain its edits, not completions.
+    // The loading event at navigation commit clears the previous document's flag.
+    const dirtyReport = msg.type === 'observe' && msg.dirty === true;
+    if (dirtyReport) (state.edited ??= {})[id] = true;
+    if (tab.pendingUrl || tab.status === 'loading') {
+      if (dirtyReport) await save(state);
+      return { ok: false };
+    }
     if (msg.type === 'observe') {
       const config = await settings();
       const ids: string[] = [];
@@ -241,7 +287,7 @@ async function message(msg: any, sender: chrome.runtime.MessageSender) {
     for (const id of Object.keys(state.picking)) {
       try { await chrome.tabs.sendMessage(Number(id), { type: 'endPick' }, { frameId: 0 }); } catch { /* Closed tab. */ }
     }
-    await save(emptySession()); await syncScripts(); await refresh();
+    await save(emptySession(state.edited)); await syncScripts(); await refresh();
     return { ok: true };
   }
   if (msg.type === 'setCloseDuplicates') {
@@ -292,11 +338,20 @@ chrome.windows.onFocusChanged.addListener(id => {
   if (id === chrome.windows.WINDOW_ID_NONE) void serial(sweepIfUnfocused);
   else focusGains++;
 });
-chrome.tabs.onCreated.addListener(() => { void serial(async () => badges(await session(), await settings())); });
+chrome.tabs.onCreated.addListener(() => { void serial(refresh); });
+chrome.tabs.onActivated.addListener(({ windowId }) => {
+  void serial(async () => {
+    const state = await session();
+    if (!state.inactiveSince) return;
+    const tabs = await chrome.tabs.query({ windowId });
+    if (trackInactivity(state.inactiveSince, tabs, Date.now())) await save(state);
+  });
+});
 chrome.tabs.onUpdated.addListener((id, change) => {
   void serial(async () => {
     if (change.url || change.status === 'loading') {
       const state = await session(); delete state.observations[id]; delete state.pending[id]; delete state.picking[id];
+      if (change.status === 'loading') delete state.edited?.[id];
       for (const [key, p] of Object.entries(state.pending)) if (p.sourceId === id) delete state.pending[key];
       await save(state);
     }
@@ -317,9 +372,27 @@ chrome.tabs.onUpdated.addListener((id, change) => {
     if (change.status === 'complete' || change.url || change.pinned !== undefined) await refresh();
   });
 });
+// Memory Saver may replace the tab ID without selecting or reloading the page.
+chrome.tabs.onReplaced.addListener((added, removed) => {
+  void serial(async () => {
+    const state = await session();
+    const tab = await getTab(added);
+    if (tab?.discarded) {
+      if (state.inactiveSince?.[removed] !== undefined) state.inactiveSince[added] = state.inactiveSince[removed];
+      if (state.edited?.[removed]) state.edited[added] = true;
+      if (state.picking[removed]) state.picking[added] = true;
+    }
+    forgetTab(state, removed);
+    await save(state); await refresh();
+  });
+});
+function forgetTab(state: Session, id: number) {
+  delete state.inactiveSince?.[id]; delete state.edited?.[id];
+  delete state.observations[id]; delete state.pending[id]; delete state.picking[id];
+}
 chrome.tabs.onRemoved.addListener(id => {
-  void serial(async () => { const state = await session(); delete state.observations[id]; delete state.pending[id]; delete state.picking[id]; await save(state); await refresh(); });
+  void serial(async () => { const state = await session(); forgetTab(state, id); await save(state); await refresh(); });
 });
 chrome.permissions.onRemoved.addListener(() => {
-  void serial(async () => { await save(emptySession()); await syncScripts(); await refresh(); });
+  void serial(async () => { await save(emptySession((await session()).edited)); await syncScripts(); await refresh(); });
 });

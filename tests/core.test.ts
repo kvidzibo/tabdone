@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupUrl, hostPermission, inGroup, matchesPattern, normalizedText, validateRule } from '../src/core';
+import { groupUrl, hostPermission, inactiveDue, inGroup, matchesPattern, matchesRule, normalizedText, trackInactivity, validateRule } from '../src/core';
 
 test('URL rules and safe group boundaries for a reusable PR rule', () => {
   const pattern = 'https://github.com/**/pull/**';
@@ -25,4 +25,43 @@ test('rule types: legacy rules close; keep-duplicates rules need only a name and
     { id: 'b', type: 'keepDuplicates', name: 'Docs', pattern: 'https://example.com/**', selector: '', text: '', baseDepth: 0, closeRelated: false, enabled: true });
   assert.throws(() => validateRule({ id: 'c', type: 'keepDuplicates', name: 'Bad', pattern: 'example.com', enabled: true }));
   assert.throws(() => validateRule({ ...legacy, type: 'other' }));
+});
+
+test('inactivity requires explicit scope and a positive duration; only HTTP(S) matches', () => {
+  const input = { id: 'i', type: 'inactive', name: 'Old tabs', pattern: '', allSites: true, amount: 2, unit: 'hours', enabled: true };
+  for (const amount of [0, -1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER, '3', undefined])
+    assert.throws(() => validateRule({ ...input, amount }));
+  for (const unit of ['seconds', 'constructor', ['days'], undefined]) assert.throws(() => validateRule({ ...input, unit }));
+  for (const allSites of [undefined, false, 'true']) assert.throws(() => validateRule({ ...input, allSites }));
+  const pattern = 'https://example.com/docs/**';
+  assert.throws(() => validateRule({ ...input, pattern }));
+  const scoped = validateRule({ ...input, pattern, allSites: false });
+  assert.ok(matchesRule(scoped, 'https://example.com/docs/page'));
+  assert.ok(!matchesRule(scoped, 'https://example.com/other'));
+  const global = validateRule(input);
+  for (const url of ['http://example.org/', 'https://example.com/other']) assert.ok(matchesRule(global, url));
+  for (const url of ['chrome://settings/', 'about:blank', 'file:///notes', 'https://user:pass@example.com', 'bad']) assert.ok(!matchesRule(global, url));
+  for (const [unit, ms] of [['minutes', 60_000], ['hours', 3_600_000], ['days', 86_400_000]] as const) {
+    const rule = validateRule({ ...input, unit });
+    assert.ok(rule.type === 'inactive');
+    const url = 'https://example.org/';
+    assert.ok(!inactiveDue(rule, url, 100, 99 + ms * 2));
+    assert.ok(inactiveDue(rule, url, 100, 100 + ms * 2));
+    assert.ok(!inactiveDue({ ...rule, enabled: false }, url, 100, 100 + ms * 2));
+  }
+});
+
+test('inactivity starts on deselection, not selection, and resets independently per tab', () => {
+  const times: Record<number, number> = {};
+  const tab = { id: 1, active: false, lastAccessed: 1 };
+  trackInactivity(times, [tab, { id: 2, active: false }], 100_000);
+  assert.deepEqual(times, { 1: 100_000, 2: 100_000 });
+  assert.equal(trackInactivity(times, [tab], 150_000), false);
+  trackInactivity(times, [{ ...tab, active: true }], 155_000);
+  assert.deepEqual(times, { 2: 100_000 });
+  trackInactivity(times, [tab], 200_000);
+  assert.deepEqual(times, { 1: 200_000, 2: 100_000 });
+  // The user briefly selected and left again before the worker queried tabs.
+  trackInactivity(times, [{ ...tab, lastAccessed: 201_000 }], 202_000);
+  assert.deepEqual(times, { 1: 202_000, 2: 100_000 });
 });

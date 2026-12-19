@@ -2,7 +2,7 @@
 
 A Chrome/Chromium extension that closes finished tabs using rules you define.
 Pick a completion element, match its visible text, and close the page and related
-tabs after you leave the browser. It can also close duplicate tabs.
+tabs after you leave the browser. It can also close inactive and duplicate tabs.
 No GitHub-specific logic, accounts, or backend.
 
 ## Install
@@ -61,6 +61,23 @@ The badge shows the current group count: gray while watching, purple when done,
 and **Ⅱ** when paused. Counts include protected tabs. The popup has a global pause;
 **Manage rules** lets you edit, disable, or delete rules.
 
+## Inactive tabs
+
+In **Manage rules** → **+ New**, choose **Close inactive tabs**. Enter a name,
+choose a URL pattern or **All websites** (HTTP and HTTPS only), then set a whole
+number of minutes, hours or days. Save the rule. No site access is requested.
+
+Each tab's timer starts when you switch away or open it in the background.
+Returning to the tab resets it. If several rules match, the shortest duration
+wins. Expired tabs close on a sweep while the browser is unfocused, not while
+you browse. Selected and pinned tabs stay open. Edits can only be detected on
+sites where TabDone's page script is running; pin tabs with unsaved work.
+
+Timers survive service-worker suspension. They start fresh on browser restart,
+rule changes, pause/resume or removal of a site permission. Existing background
+tabs get the full duration when you enable the rule. Tabs unloaded by Chrome's
+Memory Saver keep their timers and protection for previously detected edits.
+
 ## Duplicate tabs
 
 **Close duplicate tabs** is on by default; turn it off in **Manage rules** → **Settings**.
@@ -79,7 +96,7 @@ pattern. It needs no completion element or site access.
   leave the browser.
 - Detected input/change events protect a document until reload; this is
   conservative, not a guarantee that every website's unsaved work is detected.
-- For rules, missing permissions, unavailable content scripts, and unknown state leave
+- For completion rules, missing permissions, unavailable content scripts, and unknown state leave
   tabs open. URLs and eligibility are checked again before closing.
 - Completion and queued tabs survive service-worker suspension, but not a browser
   restart. Navigation, rule or pause changes, or permission removal clear stale state.
@@ -102,7 +119,7 @@ See the [privacy policy](docs/privacy.md) for data use, retention and controls.
 - **scripting**: install the picker and completion observer.
 - **storage**: save rules locally and temporary state for worker restarts.
 - **alarms**: check every 30 seconds whether the browser has lost focus.
-- **Optional site access**: requested only when picking, testing, or enabling a rule.
+- **Optional site access**: requested only when picking, testing, or enabling a completion rule.
   Chrome grants access for the selected scheme/host across paths and ports;
   TabDone's rule matching still respects the exact origin, including port.
 
