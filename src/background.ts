@@ -21,18 +21,19 @@ async function record(entry: RecordEntry) {
     if (next !== old) await chrome.storage.local.set({ closeRecord: next });
   } catch (error) { console.error('Could not update the close record', error); }
 }
-async function closeTab(id: number, type: CloseType, ruleId?: string): Promise<boolean> {
+async function closeTab({ id, incognito }: chrome.tabs.Tab, type: CloseType, ruleId?: string): Promise<boolean> {
   const entry = { time: Date.now(), type, ...ruleId && { ruleId } };
-  try { await chrome.tabs.remove(id); }
+  try { await chrome.tabs.remove(id!); }
   catch (error) {
     // The tab may already have closed by itself; that is not a failure.
-    if (await getTab(id)) {
+    if (!incognito && await getTab(id!)) {
       console.warn('Could not close tab', type, ruleId, error);
       await record({ ...entry, failed: true });
     }
     return false;
   }
-  await record(entry);
+  // Private browsing must leave no trace in stored data.
+  if (!incognito) await record(entry);
   return true;
 }
 async function settings(): Promise<Settings> {
@@ -139,7 +140,7 @@ async function closePending(state: Session, config: Settings) {
     if (!tab || tab.active || tab.pinned || tab.pendingUrl || tab.status === 'loading' || tab.url !== pending.url) continue;
     // Stop if you return to the browser mid-sweep; the next sweep resumes.
     if (!await unfocused()) return;
-    if (await closeTab(id, 'finished', rule.id)) { delete state.pending[key]; delete state.observations[key]; }
+    if (await closeTab(tab, 'finished', rule.id)) { delete state.pending[key]; delete state.observations[key]; }
   }
 }
 // Edits are detectable only where TabDone's page script already runs.
@@ -173,7 +174,7 @@ async function closeDuplicates(state: Session, config: Settings) {
       if (!now.enabled || !now.closeDuplicates || !latest || latest.url !== tab.url || latest.pendingUrl || held(latest) ||
         !kept || kept.url !== tab.url || kept.pendingUrl) continue;
       if (!await unfocused()) return;
-      await closeTab(tab.id!, 'duplicate');
+      await closeTab(latest, 'duplicate');
     }
   }
 }
@@ -204,7 +205,7 @@ async function closeInactive(state: Session, config: Settings) {
     const current = await getTab(id);
     if (!current || !eligible(current, id, url)) continue;
     if (!await unfocused()) return;
-    await closeTab(id, 'inactive', rule.id);
+    await closeTab(current, 'inactive', rule.id);
   }
 }
 

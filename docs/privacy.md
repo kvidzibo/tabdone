@@ -24,7 +24,8 @@ advertising, remote code, or backend service.
   preferences and enabled/paused settings provide the configuration you request.
 - **Close record:** The time, close type and rule ID of tabs TabDone closes or
   fails to close, and times when invalid settings turned all rules off, explain
-  unexpected closes. The record never contains URLs, titles or page text.
+  unexpected closes. The record never contains URLs, titles or page text,
+  and leaves out Incognito tabs.
 
 Do not choose sensitive page content as completion text. URLs, selectors and
 selected text can contain personal or confidential information. TabDone does not
