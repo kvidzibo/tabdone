@@ -120,6 +120,13 @@ Data is processed on-device; the extension sends none of it to the developer or
 third parties. Rules contain URL patterns, selectors, and selected text. Session-only
 state contains full tab URLs and unfinished editor drafts. URLs and selected text
 can contain sensitive information; choose completion indicators carefully.
+
+TabDone keeps a local record of its last 200 entries so you can see why a tab
+closed. Each has the time, the close type (finished, duplicate or inactive) and
+the ID of the rule, if one applied. Failed closes and invalid settings that turn
+all rules off are recorded too; the same problem in a row is listed once. The record
+never contains URLs, titles or page text, and leaves out Incognito tabs. View or clear it in **Manage rules** →
+**Closed tabs**.
 See the [privacy policy](docs/privacy.md) for data use, retention and controls.
 
 - **tabs**: inspect URLs, count/group tabs, and close eligible tabs.

@@ -76,6 +76,13 @@ try {
   async function tabId(page) { return worker.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url)?.id, page.url()); }
   async function activate(page) { await worker.evaluate(id => chrome.tabs.update(id, { active: true }), await tabId(page)); }
   async function state() { return worker.evaluate(async () => (await chrome.storage.session.get('state')).state); }
+  const closeRecord = () => worker.evaluate(async () => (await chrome.storage.local.get('closeRecord')).closeRecord ?? []);
+  async function assertRecorded(before, expected) {
+    await until(async () => (await closeRecord()).length > before.length, 'close recorded');
+    const added = (await closeRecord()).slice(before.length);
+    assert.ok(added.every(e => e.time > Date.now() - 60_000)); // The worker's clock may be advanced.
+    assert.deepEqual(added.map(({ time, ...entry }) => entry), [expected]);
+  }
   async function done(page) { await page.evaluate(() => document.querySelector('#status').textContent = 'Merged'); }
   const focused = () => worker.evaluate(async () => (await chrome.windows.getAll({ windowTypes: ['normal', 'popup', 'panel', 'app', 'devtools'] })).some(w => w.focused));
   const exists = id => worker.evaluate(async id => { try { await chrome.tabs.get(id); return true; } catch { return false; } }, id);
@@ -127,7 +134,9 @@ try {
   await hidden.evaluate(() => document.querySelector('#status').style.display = 'inline-block');
   await until(async () => (await state()).observations[hiddenId], 'background completion detected');
   await sleep(1000); assert.equal(hidden.isClosed(), false, 'background completion waits until you leave');
+  const beforeFinished = await closeRecord();
   await leave(); await until(() => hidden.isClosed(), 'background completion closes after leaving'); await back();
+  await assertRecorded(beforeFinished, { type: 'finished', ruleId: await worker.evaluate(async () => (await chrome.storage.local.get('settings')).settings.rules[0].id) });
 
   const pausePage = await open('/owner/repo/pull/120');
   await editor.bringToFront(); await editor.locator('#global-enabled').uncheck();
@@ -226,7 +235,9 @@ try {
   await activate(newer);
   const background = await worker.evaluate(url => chrome.tabs.create({ url, active: false }), dupUrl);
   await until(() => worker.evaluate(async id => (await chrome.tabs.get(id)).status === 'complete', background.id), 'background duplicate loads');
+  const beforeDuplicate = await closeRecord();
   await leave(); await until(async () => !await exists(background.id), 'newer background copy of the selected tab closes'); await back();
+  await assertRecorded(beforeDuplicate, { type: 'duplicate' });
   assert.equal(newer.isClosed(), false, 'the selected tab stays open');
   await worker.evaluate(id => chrome.tabs.update(id, { pinned: true }), newerId);
   await activate(other); await open('/docs/page?x=1#top');
@@ -366,7 +377,9 @@ try {
     await debuggerSession.detach();
   }
   await back();
+  const beforeInactive = await closeRecord();
   await leave(); await until(() => stalled.isClosed(), 'retry responsive tab on the next sweep'); await back();
+  await assertRecorded(beforeInactive, { type: 'inactive', ruleId: await worker.evaluate(async () => (await chrome.storage.local.get('settings')).settings.rules.find(r => r.name === 'Old tabs').id) });
   assert.ok(await exists(unloadedDraft), 'discarded tab with detected edits stays open');
   assert.ok(!active.isClosed() && !revisited.isClosed() && !outside.isClosed());
   assert.ok(!local.isClosed() && await exists(newTab), 'pattern rules leave files and new tabs alone');
@@ -391,6 +404,29 @@ try {
   assert.ok(await exists(unloadedDraft), 'edited tab still protected after changing scope');
   assert.ok(await exists(unloadedHistory), 'history-restored edits survive discard and sweep');
   console.log('Inactivity scope, timer reset, global rule, and protections passed');
+
+  // Failed closes and invalid settings are recorded; the settings page lists and clears them.
+  await editor2.bringToFront();
+  await editor2.locator('#clear-record').click();
+  await until(async () => (await closeRecord()).length === 0 && await editor2.locator('#record-empty').isVisible(), 'record cleared');
+  const stuck = await open('/stuck'); const stuckId = await tabId(stuck);
+  await activate(active); await until(async () => (await state()).inactiveSince?.[stuckId], 'inactivity timer starts'); await advance();
+  await worker.evaluate(() => { globalThis.realRemove = chrome.tabs.remove; chrome.tabs.remove = async () => { throw new Error('Tabs cannot be edited right now'); }; });
+  await leave(); await until(async () => (await closeRecord()).some(e => e.failed), 'failed close recorded'); await back();
+  assert.ok(await exists(stuckId));
+  await worker.evaluate(() => { chrome.tabs.remove = globalThis.realRemove; });
+  await worker.evaluate(async () => {
+    const { settings } = await chrome.storage.local.get('settings');
+    await chrome.storage.local.set({ settings: { ...settings, rules: [...settings.rules, {}] } });
+  });
+  await awayFor();
+  assert.ok(await exists(stuckId), 'invalid settings close nothing');
+  assert.equal((await closeRecord()).filter(e => e.type === 'invalidSettings').length, 1);
+  await editor2.bringToFront();
+  await until(async () => (await editor2.innerText('#close-record')).includes('Invalid settings'), 'record updates live');
+  assert.ok((await editor2.innerText('#close-record')).includes('Inactive · Failed to close · Old tabs'));
+  await editor2.screenshot({ path: join(shots, 'close-record.png'), fullPage: true });
+  console.log('Close record passed');
   console.log(`Screenshots: ${shots}`);
 } finally {
   away?.kill(); await context?.close(); await new Promise(r => server.close(r)); await rm(profile, { recursive: true, force: true });

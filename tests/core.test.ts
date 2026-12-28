@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupUrl, hostPermission, inactiveDue, inGroup, matchesPattern, matchesRule, normalizedText, trackInactivity, validateRule } from '../src/core';
+import { addEntry, groupUrl, hostPermission, inactiveDue, inGroup, matchesPattern, matchesRule, normalizedText, trackInactivity, validateRule, type RecordEntry } from '../src/core';
 
 test('URL rules and safe group boundaries for a reusable PR rule', () => {
   const pattern = 'https://github.com/**/pull/**';
@@ -25,6 +25,20 @@ test('rule types: legacy rules close; keep-duplicates rules need only a name and
     { id: 'b', type: 'keepDuplicates', name: 'Docs', pattern: 'https://example.com/**', selector: '', text: '', baseDepth: 0, closeRelated: false, enabled: true });
   assert.throws(() => validateRule({ id: 'c', type: 'keepDuplicates', name: 'Bad', pattern: 'example.com', enabled: true }));
   assert.throws(() => validateRule({ ...legacy, type: 'other' }));
+});
+
+test('close record keeps the last 200 entries and lists a repeated problem once', () => {
+  let record: RecordEntry[] = [];
+  for (let time = 1; time <= 205; time++) record = addEntry(record, { time, type: 'duplicate' });
+  assert.equal(record.length, 200);
+  assert.deepEqual([record[0].time, record[199].time], [6, 205]);
+  const failed = { type: 'inactive', ruleId: 'a', failed: true } as const;
+  record = addEntry(addEntry(record, { time: 206, ...failed }), { time: 207, ...failed });
+  assert.equal(record.at(-1)!.time, 206);
+  record = addEntry(record, { time: 208, ...failed, ruleId: 'b' });
+  record = addEntry(addEntry(record, { time: 209, type: 'invalidSettings' }), { time: 210, type: 'invalidSettings' });
+  assert.deepEqual(record.slice(-3).map(e => e.time), [206, 208, 209]);
+  assert.equal(record.length, 200);
 });
 
 test('inactivity requires explicit scope and a positive duration', () => {

@@ -1,5 +1,9 @@
 /* Local-only system fonts: no third-party requests. */
 .duration{display:grid;grid-template-columns:minmax(0,92px) minmax(0,142px);gap:10px}
+#close-record{list-style:none;margin:0;padding:0;max-height:260px;overflow-y:auto;overflow-wrap:anywhere}
+#close-record:empty{display:none}
+#close-record li{padding:8px 0;border-top:1px solid #2b3547}
+#close-record time{display:block;color:#a9b6ca}
 .inactive-notice{display:flex;align-items:flex-start;gap:12px}
 .inactive-notice svg{flex:none;color:#b9acff;margin-top:1px}
 .inactive-notice strong{color:#e9edf5}

@@ -19,6 +19,18 @@ export type Rule = (RuleFields & { type: "close" | "keepDuplicates" }) | Inactiv
 export type RuleType = Rule["type"];
 export interface Settings { enabled: boolean; closeDuplicates: boolean; rules: Rule[] }
 export const defaults: Settings = { enabled: true, closeDuplicates: true, rules: [] };
+export type CloseType = "finished" | "duplicate" | "inactive";
+// Never add URLs, titles or page text: users are told the record has none.
+export type RecordEntry = { time: number } & (
+  { type: CloseType; ruleId?: string; failed?: true } | { type: "invalidSettings" });
+export const recordLimit = 200;
+export function addEntry(record: RecordEntry[], entry: RecordEntry): RecordEntry[] {
+  // Sweeps retry failures every 30 seconds; list a repeated problem once so it can't push out closes.
+  const problem = (e: RecordEntry) => e.type === "invalidSettings" ? e.type : e.failed && `${e.type}|${e.ruleId ?? ""}`;
+  const last = record.at(-1);
+  if (last && problem(entry) && problem(last) === problem(entry)) return record;
+  return [...record, entry].slice(-recordLimit);
+}
 export function normalizedText(text: string): string { return text.replace(/\s+/g, " ").trim(); }
 
 export function pageUrl(raw: string): URL {

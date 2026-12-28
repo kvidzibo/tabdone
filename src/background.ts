@@ -1,4 +1,4 @@
-import { defaults, groupUrl, hostPermission, inactiveDue, inGroup, matchesPattern, matchesRule, pageUrl, trackInactivity, validateRule, type InactiveRule, type Rule, type Settings } from './core';
+import { addEntry, defaults, groupUrl, hostPermission, inactiveDue, inGroup, matchesPattern, matchesRule, pageUrl, timeUnits, trackInactivity, validateRule, type CloseType, type InactiveRule, type RecordEntry, type Rule, type Settings } from './core';
 
 type Observation = { url: string; ruleIds: string[]; armedRuleIds: string[]; documentId: string };
 type Pending = { url: string; ruleId: string; sourceId: number; base: string };
@@ -13,11 +13,38 @@ function serial<T>(work: () => Promise<T>): Promise<T> {
   queue = next.catch(console.error);
   return next;
 }
+// Call only from serial() work, so entries never overwrite each other.
+async function record(entry: RecordEntry) {
+  try {
+    const old = ((await chrome.storage.local.get('closeRecord')).closeRecord ?? []) as RecordEntry[];
+    const next = addEntry(old, entry);
+    if (next !== old) await chrome.storage.local.set({ closeRecord: next });
+  } catch (error) { console.error('Could not update the close record', error); }
+}
+async function closeTab({ id, incognito }: chrome.tabs.Tab, type: CloseType, ruleId?: string): Promise<boolean> {
+  const entry = { time: Date.now(), type, ...ruleId && { ruleId } };
+  try { await chrome.tabs.remove(id!); }
+  catch (error) {
+    // The tab may already have closed by itself; that is not a failure.
+    if (!incognito && await getTab(id!)) {
+      console.warn('Could not close tab', type, ruleId, error);
+      await record({ ...entry, failed: true });
+    }
+    return false;
+  }
+  // Private browsing must leave no trace in stored data.
+  if (!incognito) await record(entry);
+  return true;
+}
 async function settings(): Promise<Settings> {
   const value = (await chrome.storage.local.get('settings')).settings as Settings | undefined;
   if (!value) return defaults;
   try { return { enabled: value.enabled === true, closeDuplicates: value.closeDuplicates !== false, rules: value.rules.map(validateRule) }; }
-  catch { return { enabled: false, closeDuplicates: false, rules: [] }; }
+  catch (error) {
+    console.warn('Invalid settings; all rules are off', error);
+    await record({ time: Date.now(), type: 'invalidSettings' });
+    return { enabled: false, closeDuplicates: false, rules: [] };
+  }
 }
 async function session(): Promise<Session> {
   return (await chrome.storage.session.get('state')).state as Session || emptySession();
@@ -113,8 +140,7 @@ async function closePending(state: Session, config: Settings) {
     if (!tab || tab.active || tab.pinned || tab.pendingUrl || tab.status === 'loading' || tab.url !== pending.url) continue;
     // Stop if you return to the browser mid-sweep; the next sweep resumes.
     if (!await unfocused()) return;
-    try { await chrome.tabs.remove(id); delete state.pending[key]; delete state.observations[key]; }
-    catch { /* The tab may already have closed. */ }
+    if (await closeTab(tab, 'finished', rule.id)) { delete state.pending[key]; delete state.observations[key]; }
   }
 }
 // Edits are detectable only where TabDone's page script already runs.
@@ -148,7 +174,7 @@ async function closeDuplicates(state: Session, config: Settings) {
       if (!now.enabled || !now.closeDuplicates || !latest || latest.url !== tab.url || latest.pendingUrl || held(latest) ||
         !kept || kept.url !== tab.url || kept.pendingUrl) continue;
       if (!await unfocused()) return;
-      try { await chrome.tabs.remove(tab.id!); } catch { /* Already closed. */ }
+      await closeTab(latest, 'duplicate');
     }
   }
 }
@@ -173,11 +199,13 @@ async function closeInactive(state: Session, config: Settings) {
     const due = (rule: InactiveRule) => inactiveDue(rule, url, since[id], Date.now());
     if (!rules.some(due) || await edited(id, url)) continue;
     const latest = await settings();
-    if (!latest.enabled || !inactiveRules(latest).some(due)) continue;
+    // If several rules are due, the shortest one closes the tab.
+    const [rule] = inactiveRules(latest).filter(due).sort((a, b) => a.amount * timeUnits[a.unit] - b.amount * timeUnits[b.unit]);
+    if (!latest.enabled || !rule) continue;
     const current = await getTab(id);
     if (!current || !eligible(current, id, url)) continue;
     if (!await unfocused()) return;
-    try { await chrome.tabs.remove(id); } catch { /* Already closed. */ }
+    await closeTab(current, 'inactive', rule.id);
   }
 }
 
@@ -302,6 +330,7 @@ async function message(msg: any, sender: chrome.runtime.MessageSender) {
     await save(emptySession(state.edited)); await syncScripts(); await refresh();
     return { ok: true };
   }
+  if (msg.type === 'clearRecord') { await chrome.storage.local.remove('closeRecord'); return { ok: true }; }
   if (msg.type === 'setCloseDuplicates') {
     // Change only this preference; rule state and site-access checks stay untouched.
     const stored = (await chrome.storage.local.get('settings')).settings ?? defaults;
