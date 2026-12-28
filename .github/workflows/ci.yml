@@ -41,7 +41,7 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npx playwright install --with-deps chromium
-      - run: sudo apt-get update && sudo apt-get install -y xvfb dbus-x11 xdotool imagemagick
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11 xdotool imagemagick
       - name: Browser workflow
         run: |
           CHROMIUM_PATH="$(node --input-type=module -e "import { chromium } from 'playwright'; console.log(chromium.executablePath())")"
