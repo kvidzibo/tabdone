@@ -5,6 +5,10 @@
 <div class="section-heading settings-heading"><h2>Settings</h2></div>
 <label class="checkbox"><input id="close-duplicates" type="checkbox" checked>Close duplicate tabs</label>
 <p class="hint">When you leave the browser, tabs showing exactly the same URL, including query and fragment, close. The selected or most recently used copy stays. Add a “Keep duplicates open” rule to exclude pages.</p>
+<div class="section-heading settings-heading"><h2>Closed tabs</h2><button id="clear-record" type="button" disabled>Clear</button></div>
+<p class="hint">The last 200 entries: when and why TabDone closed a tab, and problems. No URLs, titles or page text.</p>
+<ul id="close-record" class="small" tabindex="0" aria-label="Closed tabs"></ul>
+<p id="record-empty" class="muted small">Nothing recorded yet.</p>
 <p class="muted small">Everything stays on this device.</p></aside>
 <section class="panel"><h2 id="editor-title">New rule</h2><form id="rule-form">
 <label for="rule-type">Rule type</label><select id="rule-type"><option value="close">Close when done</option><option value="inactive">Close inactive tabs</option><option value="keepDuplicates">Keep duplicates open</option></select>

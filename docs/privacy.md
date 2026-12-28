@@ -1,6 +1,6 @@
 # TabDone privacy policy
 
-Last updated: November 26, 2026
+Last updated: December 28, 2026
 
 TabDone is an open-source browser extension that closes completed tabs using
 rules you define. It processes data on your device. The extension does not send
@@ -22,6 +22,9 @@ advertising, remote code, or backend service.
   from closing. TabDone does not read form-field values or record keystrokes.
 - **Your settings:** Rule names, URL patterns, selectors, completion text, closing
   preferences and enabled/paused settings provide the configuration you request.
+- **Close record:** The time, close type and rule ID of tabs TabDone closes or
+  fails to close, and times when invalid settings turned all rules off, explain
+  unexpected closes. The record never contains URLs, titles or page text.
 
 Do not choose sensitive page content as completion text. URLs, selectors and
 selected text can contain personal or confidential information. TabDone does not
@@ -31,7 +34,9 @@ URLs you choose contain sensitive information.
 ## Storage and retention
 
 Saved settings and rules use Chrome's local extension storage, not Chrome Sync.
-They remain until you change/delete them or uninstall the extension. Temporary
+They remain until you change/delete them or uninstall the extension. The close
+record also uses local storage and keeps only the last 200 entries, until you clear
+it or uninstall the extension. Temporary
 tab observations, inactivity timers, detected edit flags, queued closures,
 picker results and editor drafts use session
 storage, which is cleared when the browser session ends. Matching and edit flags
@@ -47,7 +52,8 @@ be able to access locally stored data.
 ## Your controls
 
 Use **Manage rules** to inspect, edit or delete saved rules, and the global switch
-to pause automatic closing. Revoke site access in Chrome's extension details.
+to pause automatic closing. Use **Clear** under **Closed tabs** there to delete the
+close record. Revoke site access in Chrome's extension details.
 Uninstalling TabDone removes its extension storage from that browser profile;
 separate device/profile backups are outside the extension's control.
 

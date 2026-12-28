@@ -80,7 +80,8 @@ some platforms do not report the browser losing focus. Tabs close only while it 
 permitted sites. They locate selected page elements, match visible text and detect
 edit events needed for safe automatic tab closing. All code ships in the extension.
 
-**storage:** Save rule configuration and pause settings in local extension storage.
+**storage:** Save rule configuration, pause settings and a record of the last 200
+closes (time, close type and rule ID; no URLs or titles) in local extension storage.
 Use session storage for temporary tab-completion state, pending closures, picker
 results and editor drafts so service-worker suspension does not lose that state.
 No Chrome Sync storage is used.

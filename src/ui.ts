@@ -1,4 +1,4 @@
-import { defaults, durationText, groupUrl, hostPermission, inGroup, matchesRule, normalizedText, pageUrl, pathSegments, validateRule, type Rule, type RuleType, type Settings } from './core';
+import { defaults, durationText, groupUrl, hostPermission, inGroup, matchesRule, normalizedText, pageUrl, pathSegments, validateRule, type RecordEntry, type Rule, type RuleType, type Settings } from './core';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = (id: string) => $<HTMLInputElement>(id);
 const popup = document.body.classList.contains('popup');
@@ -127,6 +127,24 @@ function renderRules() {
   }));
   if (!config.rules.length) { const p = document.createElement('p'); p.className = 'muted small'; p.textContent = 'No rules yet. Choose a rule type to get started.'; container.append(p); }
 }
+const entryNames = { finished: 'Finished', duplicate: 'Duplicate', inactive: 'Inactive', invalidSettings: 'Invalid settings: all rules turned off' };
+async function renderRecord() {
+  const stored = await chrome.storage.local.get(['closeRecord', 'settings']);
+  const entries = (stored.closeRecord ?? []) as RecordEntry[];
+  const rules = (stored.settings as Partial<Settings> | undefined)?.rules;
+  const ruleName = (id: string) => (Array.isArray(rules) && rules.find(r => r?.id === id)?.name) || `Deleted rule (${id})`;
+  $('close-record').replaceChildren(...entries.map(entry => {
+    const item = document.createElement('li');
+    const label = document.createElement('span'); label.textContent = entryNames[entry.type];
+    if (entry.type !== 'invalidSettings') {
+      if (entry.failed) label.textContent += ' · Failed to close';
+      if (entry.ruleId) label.textContent += ` · ${ruleName(entry.ruleId)}`;
+    }
+    const time = document.createElement('time'); time.dateTime = new Date(entry.time).toISOString(); time.textContent = new Date(entry.time).toLocaleString();
+    item.append(label, time); return item;
+  }).reverse());
+  $('record-empty').hidden = entries.length > 0; input('clear-record').disabled = !entries.length;
+}
 async function storeDraft() {
   await chrome.storage.session.set({ [draftKey()]: { editingId, sourceUrl, type: ruleType(),
     scope: input('apply-to').value, amount: input('amount').value, unit: input('unit').value,
@@ -165,6 +183,8 @@ async function initEditor() {
     $('delete').hidden = !editingId; renderRules();
   }
   await receivePick();
+  await renderRecord();
+  $('clear-record').onclick = () => { void run(async () => { await send({ type: 'clearRecord' }); }); };
   $('rule-form').addEventListener('input', () => { void storeDraft(); });
   $('related').addEventListener('change', preview); $('scope').addEventListener('change', preview);
   $('rule-type').addEventListener('change', applyType);
@@ -207,6 +227,7 @@ async function initEditor() {
   }); };
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'session' && changes.state) void receivePick().catch(error);
+    if (area === 'local' && (changes.closeRecord || changes.settings)) void renderRecord().catch(error);
   });
 }
 function toggle(id: string, save: (checked: boolean) => Promise<void>) {
